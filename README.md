@@ -1,17 +1,32 @@
 # master-craft — aiharness
 
-A **deterministic lint-and-gate harness** for AI resources: agents, skills,
-prompts, and reference documents. Given a change to a resource it produces a
-reproducible **improved / degraded / mixed / neutral** verdict; given a new
-resource it produces an **analysis review** of its materials. It runs as plain
-scripts — no agent or LLM required — and can prove its own determinism.
+A **deterministic validation-and-gate harness** for AI resources: agents,
+skills, prompts, and reference documents. Given a change to a resource it
+produces a reproducible **improved / degraded / mixed / neutral** verdict;
+given a new resource it produces an **analysis review** of its materials. It
+runs as plain scripts — no agent or LLM required — and can prove its own
+determinism.
 
-**What it is:** deterministic static analysis (a lint score), a separate
-non-compensable validity status, hard expectation gates you declare yourself,
-and a provenance-aware seam for plugging in model-based judgment.
+The system is layered, and each layer reports separately (never collapsed
+into one score):
 
-**What it is not:** a measure of downstream model performance. Heuristic
-scores are review pressure, not ground truth — see
+1. **Provider schema validation** (authoritative) — a versioned Claude Code
+   adapter validates skills, agents, commands, and `settings.json` hooks
+   with structured findings and source spans. Unclaimed formats are labeled
+   `generic`, explicitly.
+2. **Repository validation** (authoritative) — a typed reference graph:
+   containment, cycles, fragments, orphans, duplication, script existence
+   and syntax, and eager-vs-transitive token footprints.
+3. **Deterministic lint metrics** (heuristic) — 14 static analyzers plus a
+   separate non-compensable validity status.
+4. **Policy gates** — named policy profiles, expectation checks, and inline
+   suppressions with mandatory rationale.
+5. **Behavioral evaluation** (optional seam) — fixed task sets with
+   deterministic assertions first, blinded debiased judging second, full
+   provenance and artifacts.
+
+**What it is not:** a measure of downstream model performance, and its
+heuristic layer is review pressure, not ground truth — see
 [Scope and limitations](#scope-and-limitations).
 
 ```
@@ -67,6 +82,7 @@ aiharness analyze prompts/summarize.md            # initial-creation review
 aiharness compare prompts/summarize.md --git-base origin/main
 aiharness compare new.md --baseline old.md --json # explicit file baseline
 aiharness check prompts/summarize.md              # expectation checks only
+aiharness graph                                   # repository reference graph
 aiharness prove prompts/summarize.md --runs 10    # determinism proof
 ```
 
@@ -149,10 +165,11 @@ decision = judge.compare_debiased(baseline, candidate, rubric)
 3. **The CI determinism job** — repeats the proof on every PR across three
    hash seeds and asserts a single unique hash.
 
-## Benchmark: what the analyzers demonstrably detect
+## Mutation regression suite
 
-`benchmarks/corpus` is a versioned single-defect mutation benchmark
-(10 defect classes across prompt, agent, and reference resources).
+`benchmarks/corpus` is a versioned single-defect mutation **regression
+suite** (10 defect classes across prompt, agent, and reference resources,
+plus hard-negative fixtures).
 `tests/test_benchmark.py` enforces: ranking accuracy 1.0 (clean always
 outscores mutated), every mutation verdicted `degraded`, critical classes
 tripping the non-compensable gate, metamorphic asymmetry (reverting a defect
@@ -161,38 +178,104 @@ irrelevant code fences, example-heading spam, emptying the file, and
 formatting-only changes). See `benchmarks/README.md` for the honest scope of
 what this does and does not establish.
 
+## Provider adapters, repository graph, and offloading
+
+**Claude Code adapter** (`claude-code@2026-07`, versioned): schema validation
+for skills (`SKILL.md`), subagents (`agents/*.md`), slash commands
+(`commands/*.md`), and the `hooks` section of `.claude/settings.json`.
+Validates required/allowed frontmatter fields, name format and length,
+description length, tool names (unknown tools are warnings — tool sets
+evolve), model aliases, agent colors, skill directory naming, and hook event
+names/shapes. Findings are structured — stable rule id, severity, confidence,
+analysis type, source line, standard version, remediation — and error-severity
+schema findings gate: a change that introduces one is `degraded`
+(`gate: schema_failure`), and they are never inline-suppressible.
+
+**Repository graph** (`aiharness graph`): builds the typed reference graph
+across resources and validates containment after canonical path resolution
+(symlink/`..` escapes are errors), file-vs-directory targets, fragments in
+linked documents, cycles, chain depth, orphan references, duplicated 30+
+word content blocks, and reports eager vs. transitive token footprints per
+entrypoint (progressive disclosure).
+
+**Script/offloading analysis**: scripts referenced by a resource must exist
+and pass syntax checks (`bash -n` / Python `compile()`) — errors; missing
+shebang or exec bit — warnings. Separately, instructions describing
+deterministic operations (parse/count/sort/hash/…) get an *informational*
+finding (confidence 0.5) suggesting a script or hook — a review prompt,
+never a gate.
+
+## Policies and suppressions
+
+Named policy profiles decide how gates apply per resource class: built-ins
+`default` (floor 70, fail on degraded), `strict` (floor 85, fail on mixed
+too), `advisory` (report, never fail), plus project-defined profiles under
+`policies` in `.aiharness.json`, referenced per resource via
+`"policy": "name"`.
+
+False positives in *heuristic* rules have a governed escape hatch:
+
+```markdown
+<!-- aiharness-ignore robustness.placeholders reason="documents template syntax" expires="2026-12-31" -->
+```
+
+A rationale is mandatory (reasonless suppressions are recorded but not
+applied); expiry is enforced only when a date is supplied (`as_of`), keeping
+default analysis a pure function of the text. Suppressions are listed in
+every report. Error-severity schema/repository findings cannot be suppressed.
+
+## Behavioral evaluation (optional)
+
+`aiharness.behavioral.run_behavioral_eval` runs baseline and candidate
+instructions over the same fixed task set on a caller-supplied model
+callable: deterministic assertions decide each task first; assertion ties go
+to a blinded, order-swapped judge (`CachedJudge.compare_debiased`). Output is
+win/loss/tie per task with an aggregate verdict, recorded provenance, and an
+optional artifacts file for audit. Behavioral results are reported separately
+from static validity. With a deterministic model callable (recorded or
+cached), the entire evaluation replays byte-identically.
+
 ## Support matrix
 
 | Capability | Status |
 |---|---|
 | Generic markdown/prose resources (prompt, agent, skill, reference) | Supported |
-| Claude Code-style agent/skill frontmatter (required + known-field validation) | Supported (field-level; not a full schema) |
+| Claude Code skills, agents, commands, settings hooks (`claude-code@2026-07`) | Supported — versioned schema adapter with source spans |
 | YAML frontmatter subset (scalars, quoted strings, inline/block lists, bools, ints) | Supported; anything else is reported as a parse finding |
 | Same-document anchor links | Verified |
-| Relative file links | Verified when analyzing from disk; skipped for in-memory text |
+| Relative file links, fragments in linked docs, containment, cycles, orphans | Verified via `aiharness graph` (and per-file when analyzing from disk) |
+| Referenced shell/Python script existence + syntax | Verified (`bash -n`, `compile()`) |
+| Progressive disclosure | Token-footprint reporting (eager vs. transitive) — advisory |
 | External URLs | Never probed |
 | Token estimate | chars/4 approximation, identity declared in output; not a model tokenizer |
-| OpenAI/Codex, Copilot, Cursor, Gemini CLI formats; MCP schemas | **Not supported** — unknown fields are flagged, no schema validation |
-| Embedded code/JSON/regex linting, hook/script execution checks | **Not supported** |
-| Repository-level reference graphs, progressive-disclosure analysis | **Not supported** |
+| OpenAI/Codex, Copilot, Cursor, Gemini CLI formats; MCP schemas | **Not supported** — such files fall back to `generic` heuristics, labeled as such |
+| Embedded JSON/TOML/XML/template linting inside resources | **Not supported** |
+| Hook lifecycle *semantics* (beyond settings.json shape/event validation) | **Not supported** |
 
 ## Scope and limitations
 
 Read this before treating a verdict as truth:
 
-- **Heuristic scores are calibrated for review pressure, not correlation
-  with model performance.** The benchmark proves the analyzers detect the
-  defect classes they claim and resist obvious gaming. It does **not** prove
-  correlation with human quality judgment or downstream task success — that
-  requires human-labeled corpora and task-level evals, which are out of
-  scope for the deterministic core and belong in the judge seam.
-- **Known evasions:** paraphrased duplication (redundancy detects exact
-  normalized duplicates only), semantically vacuous imperatives, ambiguity
-  beyond the phrase lists (pronoun/scope/precedence ambiguity), and hedging
-  that is legitimately required for conditional instructions.
-- **Interpretation:** treat `degraded` and INVALID as hard stops, `mixed` as
-  a human-review flag, `improved`/`neutral` as advisory. Encode the
-  properties you actually care about as expectation checks — those are exact.
+- **The mutation corpus is a regression suite, not an accuracy benchmark.**
+  It proves the analyzers detect the defect classes they claim (including
+  hard negatives: template syntax in code regions, conditional always/never
+  rules) and resist obvious gaming. It does **not** prove correlation with
+  human quality judgment or downstream task success — that requires
+  independently labeled corpora and task-level evals (the behavioral layer
+  is the seam for the latter).
+- **Known evasions:** paraphrased duplication within a single file
+  (cross-file 30+ word blocks *are* caught by `graph`), semantically vacuous
+  imperatives, ambiguity beyond the phrase lists (pronoun/scope/precedence
+  ambiguity), and hedging that is legitimately required for conditional
+  instructions (suppressible with rationale).
+- **Contradiction detection is heuristic** and deliberately *not* a validity
+  gate — conditional rules ("Always X in staging" / "Never X in
+  production") would be false positives. It is weighted heavily in the
+  score instead.
+- **Interpretation:** schema/repository errors and INVALID are hard stops;
+  `degraded` fails by policy; `mixed` is a human-review flag;
+  `improved`/`neutral` are advisory. Encode the properties you actually care
+  about as expectation checks — those are exact.
 
 ## Repository layout
 
@@ -200,18 +283,25 @@ Read this before treating a verdict as truth:
 aiharness/            the harness package (stdlib-only at runtime)
   detect.py           resource loading + type detection
   frontmatter.py      minimal deterministic YAML-subset parser
+  findings.py         structured finding model (rule id, severity, spans)
+  providers/          provider adapters (claude_code: versioned schema)
+  repograph.py        repository reference graph + progressive disclosure
+  offload.py          script validation + offloading-opportunity detection
   metrics.py          the 14 static analyzers
-  scorecard.py        weighted aggregation + validity + grades
+  scorecard.py        weighted aggregation + validity + suppressions
   comparison.py       delta computation + verdicts + critical gates
-  expectations.py     golden checks + validated .aiharness.json config
+  expectations.py     golden checks + policies + validated config
+  suppressions.py     inline aiharness-ignore comments
   review.py           markdown rendering (always the gated verdict)
   determinism.py      canonical JSON, hashing, proof engine
-  judge.py            optional cached LLM-judge seam (provenance-aware)
+  judge.py            provenance-aware cached judge + debiasing
+  behavioral.py       optional task-set behavioral evaluation
   orchestrator.py     embedding API (review_resource / evaluate_change)
   gitdiff.py          git baseline resolution + changed-file discovery
-  cli.py              analyze / compare / check / prove / ci
-tests/                300+ tests, ≥90% coverage enforced
-benchmarks/           versioned mutation benchmark + adversarial corpus
+  cli.py              analyze / compare / check / graph / prove / ci
+tests/                390+ tests, ≥90% coverage enforced
+benchmarks/           mutation regression suite + hard negatives
 examples/             sample agent, skill, and prompt resources
+constraints.txt       pinned dev/build tool versions for CI
 .aiharness.json       this repo's own resource globs + expectations
 ```

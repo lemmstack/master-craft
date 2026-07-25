@@ -30,11 +30,16 @@ class TestCriticalFailures:
         assert card.valid is False
         assert any("placeholder" in f["id"] for f in card.critical_failures)
 
-    def test_contradictions_are_critical(self):
+    def test_contradictions_are_flagged_but_not_critical(self):
+        # Demoted from critical after review: the always/never heuristic
+        # can misread conditional rules, so it must not gate validity.
         text = CLEAN + "Always include headers.\nNever include headers.\n"
         card = build_scorecard(resource_from_text("prompts/p.md", text))
-        assert card.valid is False
-        assert any("contradiction" in f["id"] for f in card.critical_failures)
+        assert card.valid is True
+        contradictions = next(
+            m for m in card.metrics if m.id == "robustness.contradictions"
+        )
+        assert contradictions.findings and contradictions.score < 100.0
 
     def test_broken_internal_links_are_critical(self):
         text = "# Doc\n\nSee [rules](#nope).\n\n## Real\n\n" + CLEAN

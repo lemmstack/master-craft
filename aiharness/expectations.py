@@ -51,12 +51,29 @@ KNOWN_SPEC_KEYS = frozenset(
         "required_sections",
         "max_tokens",
         "min_score",
+        "policy",
     }
 )
 KNOWN_CONFIG_KEYS = frozenset(
-    {"resource_globs", "resources", "neutral_band", "new_resource_min_score"}
+    {
+        "resource_globs",
+        "resources",
+        "neutral_band",
+        "new_resource_min_score",
+        "policies",
+    }
 )
+KNOWN_POLICY_KEYS = frozenset({"min_score", "fail_on", "require_valid"})
 MAX_REGEX_LENGTH = 500
+
+# Named policy profiles: different resource classes deserve different
+# gates. "advisory" reports without ever failing; "strict" also fails on
+# mixed verdicts. Projects can add their own under config "policies".
+BUILTIN_POLICIES = {
+    "default": {"min_score": 70.0, "fail_on": "degraded", "require_valid": True},
+    "strict": {"min_score": 85.0, "fail_on": "mixed", "require_valid": True},
+    "advisory": {"min_score": 0.0, "fail_on": "never", "require_valid": False},
+}
 
 
 def validate_spec(spec: dict, context: str = "spec") -> None:
@@ -76,6 +93,7 @@ class HarnessConfig:
     resources: dict = field(default_factory=dict)
     neutral_band: float = 1.0
     new_resource_min_score: float = 70.0
+    policies: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -106,6 +124,26 @@ def load_config(path: str) -> HarnessConfig:
         )
     for pattern, spec in data.get("resources", {}).items():
         validate_spec(spec, context=f"{path}: resources[{pattern!r}]")
+    for policy_name, policy in data.get("policies", {}).items():
+        unknown_policy = sorted(set(policy) - KNOWN_POLICY_KEYS)
+        if unknown_policy:
+            raise ValueError(
+                f"{path}: policies[{policy_name!r}]: unknown policy key(s) "
+                f"{unknown_policy}; known keys: {sorted(KNOWN_POLICY_KEYS)}"
+            )
+        if policy.get("fail_on") not in (None, "degraded", "mixed", "never"):
+            raise ValueError(
+                f"{path}: policies[{policy_name!r}]: fail_on must be "
+                "'degraded', 'mixed', or 'never'"
+            )
+    known_policies = set(BUILTIN_POLICIES) | set(data.get("policies", {}))
+    for pattern, spec in data.get("resources", {}).items():
+        policy_ref = spec.get("policy")
+        if policy_ref is not None and policy_ref not in known_policies:
+            raise ValueError(
+                f"{path}: resources[{pattern!r}]: unknown policy {policy_ref!r}; "
+                f"known policies: {sorted(known_policies)}"
+            )
     cfg = HarnessConfig()
     if "resource_globs" in data:
         cfg.resource_globs = list(data["resource_globs"])
@@ -115,7 +153,26 @@ def load_config(path: str) -> HarnessConfig:
         cfg.neutral_band = float(data["neutral_band"])
     if "new_resource_min_score" in data:
         cfg.new_resource_min_score = float(data["new_resource_min_score"])
+    if "policies" in data:
+        cfg.policies = dict(data["policies"])
     return cfg
+
+
+def policy_for_path(config: HarnessConfig, path: str) -> dict:
+    """Resolve the effective policy for a path: the spec's named policy
+    if declared, otherwise the built-in default (with the config-level
+    new-resource floor applied)."""
+    all_policies = {**BUILTIN_POLICIES, **config.policies}
+    spec = spec_for_path(config, path)
+    if spec and spec.get("policy"):
+        base = dict(BUILTIN_POLICIES["default"])
+        base.update(all_policies[spec["policy"]])
+        base["name"] = spec["policy"]
+        return base
+    base = dict(BUILTIN_POLICIES["default"])
+    base["min_score"] = config.new_resource_min_score
+    base["name"] = "default"
+    return base
 
 
 def spec_for_path(config: HarnessConfig, path: str) -> Optional[dict]:

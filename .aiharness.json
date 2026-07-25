@@ -1,8 +1,11 @@
 {
   "resource_globs": [
+    "examples/agents/*.md",
     "examples/agents/**/*.md",
+    "examples/prompts/*.md",
     "examples/prompts/**/*.md",
     "examples/skills/**/SKILL.md",
+    "examples/references/*.md",
     "examples/references/**/*.md"
   ],
   "neutral_band": 1.0,

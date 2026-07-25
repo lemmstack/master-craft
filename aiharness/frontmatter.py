@@ -50,6 +50,21 @@ def _parse_inline_list(raw: str):
     return [_parse_scalar(part) for part in inner.split(",")]
 
 
+def frontmatter_key_lines(fm_text: str) -> dict:
+    """Map each top-level frontmatter key to its 1-based line number in
+    the *file* (accounting for the opening ``---`` fence on line 1)."""
+    lines = {}
+    for idx, line in enumerate(fm_text.splitlines(), start=2):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "- ")):
+            continue
+        if ":" in stripped:
+            key = stripped.partition(":")[0].strip()
+            if key and " " not in key and key not in lines:
+                lines[key] = idx
+    return lines
+
+
 def parse_frontmatter(text: str) -> dict:
     """Parse a frontmatter block into a dict. Raises ValueError on lines
     outside the supported subset."""

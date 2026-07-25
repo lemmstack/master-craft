@@ -1,8 +1,14 @@
-# Benchmark corpus
+# Mutation regression suite
 
-A versioned, single-defect mutation benchmark for the harness's
-deterministic analyzers. Each pair in `corpus/manifest.json` is a clean
-resource plus a copy with exactly one injected defect class.
+A versioned, single-defect mutation **regression suite** for the
+harness's deterministic analyzers — deliberately *not* called an
+accuracy benchmark: the defects, fixtures, and detectors share authors,
+so a perfect score here demonstrates regression protection and defect-
+class coverage, not general assessment accuracy. Each pair in
+`corpus/manifest.json` is a clean resource plus a copy with exactly one
+injected defect class; `corpus/negatives/` holds hard negatives that
+must NOT be flagged as invalid (template syntax documented in code
+regions, conditional always/never rules).
 
 ## Properties enforced by `tests/test_benchmark.py`
 

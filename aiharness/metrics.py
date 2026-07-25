@@ -227,7 +227,7 @@ def analyze_headings(resource: Resource):
     if h1_count > 1:
         score -= 10.0
         findings.append(f"document has {h1_count} level-1 headings; expected one")
-    for (prev_level, _), (level, title) in zip(headings, headings[1:]):
+    for (prev_level, _), (level, title) in zip(headings, headings[1:], strict=False):
         if level > prev_level + 1:
             score -= 20.0
             findings.append(
@@ -528,15 +528,22 @@ _PLACEHOLDER_PATTERNS = [
 ]
 
 
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+
+
 @analyzer(
     "robustness.placeholders",
     "Unresolved placeholders",
     {_A: 2.0, _S: 2.0, _P: 2.0, _R: 2.0},
 )
 def analyze_placeholders(resource: Resource):
+    # Only operative prose counts: placeholders inside code fences or
+    # inline code spans are documentation of template syntax, not
+    # unfinished instructions.
+    prose = _INLINE_CODE_RE.sub("", strip_code_fences(resource.body))
     findings = []
     for pattern, label in _PLACEHOLDER_PATTERNS:
-        for match in pattern.findall(resource.body):
+        for match in pattern.findall(prose):
             findings.append(f"unresolved placeholder: {label} ({match})")
     return 100.0 - len(findings) * 25.0, findings, {"placeholders": len(findings)}
 
@@ -550,7 +557,9 @@ _STOPWORDS = {
 @analyzer(
     "robustness.contradictions",
     "Contradictory rules",
-    {_A: 1.5, _S: 1.5, _P: 1.5, _R: 1.0},
+    # Weighted heavily: no longer a validity gate (conditional rules can
+    # be false positives), so the score must carry the signal instead.
+    {_A: 3.0, _S: 3.0, _P: 3.0, _R: 2.0},
 )
 def analyze_contradictions(resource: Resource):
     always_sents, never_sents = [], []

@@ -33,14 +33,36 @@ def _checks_section(checks: List[CheckResult]) -> List[str]:
     return lines
 
 
-def render_review(card: Scorecard, checks: Optional[List[CheckResult]] = None) -> str:
+def _findings_section(findings) -> List[str]:
+    lines = ["", "## Structured Findings", ""]
+    for f in findings:
+        location = f":{f.line}" if f.line else ""
+        lines.append(
+            f"- **{f.severity.upper()}** `{f.rule_id}` "
+            f"({f.analysis_type}, confidence {f.confidence:g}){location} — {f.message}"
+        )
+        if f.remediation:
+            lines.append(f"  - remediation: {f.remediation}")
+    return lines
+
+
+def render_review(
+    card: Scorecard,
+    checks: Optional[List[CheckResult]] = None,
+    findings=None,
+    provider: Optional[dict] = None,
+) -> str:
     """Render the initial-creation analysis review as markdown."""
     validity = "valid" if card.valid else "INVALID"
+    provider_label = "generic"
+    if provider and provider.get("name") != "generic":
+        provider_label = f"{provider['standard']} ({provider['kind']})"
     lines = [
         "# AI Resource Review",
         "",
         f"**Resource:** `{card.path}`  ",
         f"**Type:** {card.resource_type}  ",
+        f"**Provider:** {provider_label}  ",
         f"**Score:** {card.total:.1f} / 100 (grade {card.grade})  ",
         f"**Validity:** {validity}  ",
         f"**Size:** ~{card.token_estimate} tokens (chars/4 approximation), "
@@ -55,10 +77,12 @@ def render_review(card: Scorecard, checks: Optional[List[CheckResult]] = None) -
     lines += ["## Metrics", ""]
     lines.extend(_metric_table(card.metrics))
 
-    findings = [(m.id, f) for m in card.metrics for f in m.findings if m.weight > 0]
+    metric_findings = [
+        (m.id, f) for m in card.metrics for f in m.findings if m.weight > 0
+    ]
     lines += ["", "## Findings", ""]
-    if findings:
-        for metric_id, finding in findings:
+    if metric_findings:
+        for metric_id, finding in metric_findings:
             lines.append(f"- **{metric_id}**: {finding}")
     else:
         lines.append("No findings — all applicable metrics are clean.")
@@ -76,6 +100,13 @@ def render_review(card: Scorecard, checks: Optional[List[CheckResult]] = None) -
     else:
         lines.append("Nothing actionable — the resource scores 100 on every applicable metric.")
 
+    if findings:
+        lines.extend(_findings_section(findings))
+    if card.suppressions:
+        lines += ["", "## Suppressions", ""]
+        for s in card.suppressions:
+            status = "applied" if s["applied"] else f"NOT applied ({s['note']})"
+            lines.append(f"- `{s['rule_id']}` — {status}; reason: {s['reason'] or '(none)'}")
     if checks:
         lines.extend(_checks_section(checks))
 
@@ -87,6 +118,7 @@ def render_comparison(
     final_verdict: Optional[str] = None,
     checks: Optional[List[CheckResult]] = None,
     gate: Optional[str] = None,
+    findings=None,
 ) -> str:
     """Render a baseline-vs-candidate comparison as markdown.
 
@@ -132,6 +164,8 @@ def render_comparison(
         lines += ["", "## Improvements", ""]
         for d in comp.improvements:
             lines.append(f"- **{d.id}** rose {d.delta:.1f} points")
+    if findings:
+        lines.extend(_findings_section(findings))
     if checks:
         lines.extend(_checks_section(checks))
     return "\n".join(lines) + "\n"

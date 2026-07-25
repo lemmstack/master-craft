@@ -62,9 +62,11 @@ def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[
             }
         )
 
+    # Contradiction detection is deliberately NOT critical: the
+    # always/never heuristic can misread conditional rules ("Always X in
+    # production" / "Never X in tests"), so it stays a scored warning.
     for metric_id, crit_id, label in (
         ("robustness.placeholders", "critical.placeholders", "unresolved placeholder"),
-        ("robustness.contradictions", "critical.contradictions", "contradictory rule"),
         ("robustness.links", "critical.broken_links", "broken internal link"),
     ):
         metric = by_id.get(metric_id)
@@ -89,6 +91,7 @@ class Scorecard:
     token_estimate: int
     word_count: int
     critical_failures: List[dict] = field(default_factory=list)
+    suppressions: List[dict] = field(default_factory=list)
 
     @property
     def valid(self) -> bool:
@@ -108,14 +111,24 @@ class Scorecard:
             "grade": self.grade,
             "valid": self.valid,
             "critical_failures": [dict(f) for f in self.critical_failures],
+            "suppressions": [dict(s) for s in self.suppressions],
             "token_estimate": self.token_estimate,
             "word_count": self.word_count,
             "metrics": [m.as_dict() for m in self.metrics],
         }
 
 
-def build_scorecard(resource: Resource) -> Scorecard:
+def build_scorecard(resource: Resource, as_of: str | None = None) -> Scorecard:
+    from aiharness.suppressions import active_rule_ids, parse_suppressions
+
     metrics = run_analyzers(resource)
+    suppressions = parse_suppressions(resource.raw, as_of=as_of)
+    suppressed_ids = active_rule_ids(suppressions)
+    if suppressed_ids:
+        for m in metrics:
+            if m.id in suppressed_ids:
+                m.score = 100.0
+                m.findings = []
     applicable = [m for m in metrics if m.weight > 0]
     weight_sum = sum(m.weight for m in applicable)
     total = (
@@ -131,4 +144,5 @@ def build_scorecard(resource: Resource) -> Scorecard:
         token_estimate=token_estimate(resource.raw),
         word_count=len(words_of(resource.raw)),
         critical_failures=_critical_failures(resource, metrics),
+        suppressions=[s.as_dict() for s in suppressions],
     )

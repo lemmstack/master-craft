@@ -5,7 +5,6 @@ analysis is executed in separate Python processes with different
 PYTHONHASHSEED values (which randomizes dict/set iteration order between
 processes) and must produce byte-identical canonical hashes.
 """
-import json
 import subprocess
 import sys
 from pathlib import Path

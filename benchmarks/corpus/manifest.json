@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Single-defect mutation benchmark: each pair is a clean resource and a copy with exactly one injected defect class. The harness must rank every clean resource above its mutation, and critical defects must force a degraded verdict.",
   "labeling": "Defects are constructed by design (mutation injection), not human-labeled. Human-agreement and downstream task-performance validation are out of scope; see benchmarks/README.md.",
   "pairs": [
@@ -56,7 +56,7 @@
       "clean": "clean/agent.md",
       "mutated": "mutated/agent__contradiction_injection.md",
       "defect": "contradiction_injection",
-      "critical": true,
+      "critical": false,
       "path_hint": "agents/code-reviewer.md"
     },
     {
