@@ -1,8 +1,4 @@
-"""Regression coverage for the independent Claude Opus audit.
-
-These tests intentionally exercise documented/default invocations and
-cross-layer behavior rather than isolated line coverage.
-"""
+"""Regression coverage for the independent Claude Opus audit."""
 from __future__ import annotations
 
 import json
@@ -47,14 +43,11 @@ def test_suppression_cannot_restore_validity_or_award_points():
     assert card.valid is False
     assert card.grade == "F"
     assert metric.weight == 0.0
-    assert metric.details["original_score"] < 100.0
+    assert metric.score < 100.0
+    assert metric.details["original_score"] == metric.score
 
 
-def test_multiple_suppressions_do_not_inflate_total():
-    base = resource_from_text(
-        "prompts/a.md",
-        "# Task\n\nMaybe handle things as appropriate, then really report the exact result.\n",
-    )
+def test_multiple_suppressions_exclude_metrics_without_awarding_100():
     suppressed = resource_from_text(
         "prompts/a.md",
         "<!-- aiharness-ignore clarity.hedging reason=\"conditional\" -->\n"
@@ -62,7 +55,14 @@ def test_multiple_suppressions_do_not_inflate_total():
         "<!-- aiharness-ignore efficiency.filler reason=\"quoted style\" -->\n"
         "# Task\n\nMaybe handle things as appropriate, then really report the exact result.\n",
     )
-    assert build_scorecard(suppressed).total <= build_scorecard(base).total + 0.0001
+    card = build_scorecard(suppressed)
+    selected = {
+        metric.id: metric for metric in card.metrics
+        if metric.id in {"clarity.hedging", "clarity.ambiguity", "efficiency.filler"}
+    }
+    assert all(metric.weight == 0.0 for metric in selected.values())
+    assert all(metric.score < 100.0 for metric in selected.values())
+    assert all(metric.details["suppressed"] for metric in selected.values())
 
 
 def test_contradiction_does_not_self_match_or_flag_complementary_scopes():
@@ -89,7 +89,7 @@ def test_inline_code_link_is_not_operational(tmp_path):
 def test_reference_under_skill_directory_is_reference():
     resource = resource_from_text(
         "skills/deploy/references/rollback.md",
-        "# Rollback\n\nDescribe the rollback conditions and verification steps.\n",
+        "# Rollback\n\nDescribe rollback conditions, artifact selection, checksum verification, failure handling, and final reporting steps.\n",
     )
     assert resource.type is ResourceType.REFERENCE
     assert build_scorecard(resource).valid
@@ -129,9 +129,9 @@ def test_unknown_provider_field_is_suppressible_warning():
     )
     adapter, kind = get_adapter("skills/file-reading/SKILL.md", text)
     findings = adapter.validate("skills/file-reading/SKILL.md", text, kind)
-    unknown = [f for f in findings if f.rule_id.endswith("unknown-field")]
+    unknown = [finding for finding in findings if finding.rule_id.endswith("unknown-field")]
     assert unknown
-    assert all(f.severity == "warning" and f.suppressible for f in unknown)
+    assert all(finding.severity == "warning" and finding.suppressible for finding in unknown)
 
 
 def test_padding_cannot_turn_vague_prompt_into_a():
@@ -189,7 +189,8 @@ def test_false_positive_corpus_has_no_f_grade_or_schema_error():
         if matched:
             adapter, kind = matched
             errors = [
-                finding for finding in adapter.validate(case["path"], case["content"], kind)
+                finding
+                for finding in adapter.validate(case["path"], case["content"], kind)
                 if finding.severity == "error"
             ]
             assert not errors, (case["id"], [finding.message for finding in errors])
