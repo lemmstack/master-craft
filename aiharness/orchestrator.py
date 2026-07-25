@@ -31,12 +31,43 @@ from aiharness.scorecard import build_scorecard
 from aiharness.suppressions import active_rule_ids, parse_suppressions
 
 
-def _load(path: Optional[str], text: Optional[str], name: Optional[str], rtype: Optional[str]):
+def _load(
+    path: Optional[str],
+    text: Optional[str],
+    name: Optional[str],
+    rtype: Optional[str],
+    base_dir: Optional[str] = None,
+):
     if text is not None:
-        return resource_from_text(name or "resource.md", text, type_override=rtype)
+        return resource_from_text(
+            name or "resource.md", text, type_override=rtype, base_dir=base_dir
+        )
     if path is not None:
-        return load_resource(path, type_override=rtype)
+        return load_resource(path, type_override=rtype, logical_path=name)
     raise ValueError("provide either 'text' (with optional 'name') or 'path'")
+
+
+def _align_context(baseline: Resource, candidate: Resource) -> dict:
+    """Put both revisions in the same analysis context.
+
+    A comparison usually has an on-disk candidate and an in-memory
+    baseline (``git show`` output). Without alignment the two sides are
+    not analyzed alike: only the side loaded from disk resolves relative
+    links and declared scripts, so every pre-existing broken link or
+    missing script surfaces as a defect the change introduced. Sharing
+    the base directory makes a pre-existing defect appear on both sides,
+    where it is correctly reported as unchanged.
+    """
+    base_dir = candidate.base_dir or baseline.base_dir
+    baseline.base_dir = base_dir
+    candidate.base_dir = base_dir
+    return {
+        "base_dir": base_dir,
+        "repository_checks": base_dir is not None,
+        "logical_path": candidate.path,
+        "baseline_type": baseline.type.value,
+        "candidate_type": candidate.type.value,
+    }
 
 
 def structured_findings(resource: Resource) -> Tuple[dict, List[Finding]]:
@@ -141,16 +172,36 @@ def evaluate_change(
 ) -> dict:
     """Compare a baseline and candidate version of a resource.
 
-    Gates, in precedence order (all force 'degraded'):
+    The result answers two different questions and keeps them apart:
+
+    - ``direction`` — did the change make the resource better or worse?
+      This is the improved/degraded/mixed/neutral movement between the
+      two revisions, and it is never overwritten by an absolute policy
+      outcome. A change that repairs three of four defects reports
+      ``improved`` even though the candidate still fails its gate.
+    - ``verdict`` — may CI accept the candidate? This starts from
+      ``direction`` and is forced to ``degraded`` by any gate below.
+
+    Gates, in precedence order (all force a 'degraded' verdict):
     - ``schema_failure`` — the candidate introduces provider schema
       errors the baseline did not have;
     - ``critical_failure`` — the candidate introduces a critical
       validity failure;
+    - ``policy_failure`` — the candidate violates an absolute policy
+      floor or carries validation errors (whether or not the baseline
+      had them too);
     - ``expectation_failure`` — declared expectation checks fail on the
       candidate.
+
+    Both revisions are analyzed in the same context: the same logical
+    path (so type detection and provider matching cannot differ) and the
+    same base directory (so on-disk link and script checks apply to both
+    sides rather than only to the one loaded from disk).
     """
-    baseline = _load(baseline_path, baseline_text, name, resource_type)
-    candidate = _load(candidate_path, candidate_text, name, resource_type)
+    logical_name = name or candidate_path or baseline_path
+    baseline = _load(baseline_path, baseline_text, logical_name, resource_type)
+    candidate = _load(candidate_path, candidate_text, logical_name, resource_type)
+    context = _align_context(baseline, candidate)
     comp = compare_resources(baseline, candidate, neutral_band=neutral_band)
 
     # The regression-specific schema gate compares provider errors because an
@@ -181,8 +232,15 @@ def evaluate_change(
         }
     )
 
+    baseline_validation_ids = {f.rule_id for f in errors_in(baseline_findings)}
+    resolved_validation_errors = sorted(
+        baseline_validation_ids
+        - {finding.rule_id for finding in errors_in(candidate_findings)}
+    )
+
     checks = run_expectation_checks(candidate, spec) if spec else []
-    verdict = comp.verdict.value
+    direction = comp.verdict.value
+    verdict = direction
     gate = None
     policy_failures: List[str] = []
     if require_valid and candidate_validation_errors:
@@ -198,6 +256,9 @@ def evaluate_change(
             f"candidate score {comp.candidate.total:.1f} is below floor {min_score:.1f}"
         )
     if schema_regressions:
+        # A schema error the baseline did not have is a real regression,
+        # so it moves the direction as well as failing the gate.
+        direction = "degraded"
         verdict = "degraded"
         gate = "schema_failure"
     elif comp.critical_regressions:
@@ -210,8 +271,11 @@ def evaluate_change(
         gate = gate or "expectation_failure"
 
     payload = comp.as_dict()
+    payload["direction"] = direction
     payload["verdict"] = verdict
     payload["gate"] = gate
+    payload["analysis_context"] = context
+    payload["resolved_validation_errors"] = resolved_validation_errors
     payload["provider"] = provider_info
     payload["findings"] = [f.as_dict() for f in candidate_findings]
     payload["validation_errors"] = [
@@ -235,6 +299,7 @@ def evaluate_change(
     payload["report_markdown"] = render_comparison(
         comp, final_verdict=verdict, checks=checks or None, gate=gate,
         findings=candidate_findings or None, policy=payload["policy"],
+        direction=direction,
     )
     return payload
 

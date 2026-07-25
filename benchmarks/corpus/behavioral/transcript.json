@@ -1,0 +1,28 @@
+{
+  "records": [
+    {
+      "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
+      "output": "fixed the pagination bug\n\nChanged the offset so it works now.",
+      "task_id": "bugfix-diff",
+      "variant": "baseline"
+    },
+    {
+      "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
+      "output": "refactor\n\nMoved some code around into a helper function.",
+      "task_id": "refactor-diff",
+      "variant": "baseline"
+    },
+    {
+      "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
+      "output": "Correct pagination offset by one row\n\nThe offset was applied before the cursor advanced, so the first row of\nevery page after the first was skipped. Apply it after the advance.\n\nScope: fix",
+      "task_id": "bugfix-diff",
+      "variant": "candidate"
+    },
+    {
+      "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
+      "output": "Extract the retry loop into a shared helper\n\nThree call sites had drifted apart in their backoff handling. A single\nhelper keeps the policy in one place so a change applies everywhere.\n\nScope: chore",
+      "task_id": "refactor-diff",
+      "variant": "candidate"
+    }
+  ]
+}

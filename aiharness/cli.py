@@ -2,11 +2,14 @@
 
 Subcommands:
 
-- ``analyze``  — review one resource (initial creation)
-- ``compare``  — verdict for a change (baseline file or git ref)
-- ``check``    — run declared expectation checks only
-- ``prove``    — empirically prove analysis determinism
-- ``ci``       — evaluate every changed resource vs a git base ref
+- ``analyze``     — review one resource (initial creation)
+- ``compare``     — verdict for a change (baseline file or git ref)
+- ``check``       — run declared expectation checks only
+- ``prove``       — empirically prove analysis determinism
+- ``graph``       — repository-level reference graph analysis
+- ``behavioral``  — replay recorded model outputs to compare task
+  performance between two revisions
+- ``ci``          — evaluate every changed resource vs a git base ref
 
 Exit codes: 0 success, 1 quality gate failed (degraded verdict, failed
 checks, or non-determinism), 2 usage/environment error.
@@ -267,6 +270,93 @@ def _cmd_ci(args) -> int:
     return GATE_FAILED if failed else OK
 
 
+def _cmd_behavioral(args) -> int:
+    """Replay a recorded transcript to decide whether a change improved or
+    degraded task performance.
+
+    This is the only layer that measures behavior rather than text. The
+    harness never calls a model itself; an orchestrator records outputs
+    for both revisions once and commits the transcript, which keeps the
+    evaluation deterministic and runnable in CI.
+    """
+    from aiharness.behavioral import (
+        TaskCase,
+        TranscriptError,
+        replay_model_fn,
+        run_behavioral_eval,
+    )
+    from aiharness.jsonutil import load_json_file
+
+    try:
+        suite = load_json_file(args.tasks)
+        transcript = load_json_file(args.transcript)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+    if not isinstance(suite, dict) or not isinstance(transcript, dict):
+        print("error: task suite and transcript must each be a JSON object", file=sys.stderr)
+        return USAGE_ERROR
+
+    raw_tasks = suite.get("tasks")
+    if not isinstance(raw_tasks, list) or not raw_tasks:
+        print("error: task suite must declare a non-empty 'tasks' array", file=sys.stderr)
+        return USAGE_ERROR
+    records = transcript.get("records")
+    if not isinstance(records, list):
+        print("error: transcript must declare a 'records' array", file=sys.stderr)
+        return USAGE_ERROR
+
+    try:
+        tasks = [TaskCase.from_dict(task) for task in raw_tasks]
+    except (KeyError, TypeError) as exc:
+        print(f"error: malformed task definition: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+    baseline_instructions = Path(args.baseline).read_text(encoding="utf-8")
+    candidate_instructions = Path(args.candidate).read_text(encoding="utf-8")
+    try:
+        model_fn = replay_model_fn(
+            records, baseline_instructions, candidate_instructions, tasks
+        )
+        result = run_behavioral_eval(
+            baseline_instructions=baseline_instructions,
+            candidate_instructions=candidate_instructions,
+            tasks=tasks,
+            model_fn=model_fn,
+            rubric=suite.get("rubric", "Which output better satisfies the task?"),
+            provenance=suite.get("provenance"),
+            artifacts_path=args.artifacts,
+        )
+    except (TranscriptError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+    direction = {
+        "candidate": "improved",
+        "baseline": "degraded",
+        "tie": "neutral",
+    }[result["verdict"]]
+    result["direction"] = direction
+    if args.json:
+        _print_json(result)
+    else:
+        print(
+            f"Behavioral evaluation: {direction.upper()} "
+            f"({result['wins']} win(s), {result['losses']} loss(es), "
+            f"{result['ties']} tie(s) over {len(tasks)} task(s))"
+        )
+        print(
+            f"Model: {result['provenance']['provider']}/{result['provenance']['model']} "
+            f"(evaluation {result['provenance']['evaluation_version']}, replayed transcript)"
+        )
+        for task in result["tasks"]:
+            print(
+                f"  {task['task_id']}: {task['winner']} (decided by {task['decided_by']}, "
+                f"assertions {task['baseline_pass_rate']:.2f} → {task['candidate_pass_rate']:.2f})"
+            )
+    return GATE_FAILED if direction == "degraded" else OK
+
+
 def _cmd_graph(args) -> int:
     from aiharness.repograph import analyze_repository
 
@@ -352,6 +442,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_graph.add_argument("--max-depth", type=int, default=3)
     p_graph.add_argument("--json", action="store_true", help="emit JSON")
     p_graph.set_defaults(func=_cmd_graph)
+
+    p_behavioral = sub.add_parser(
+        "behavioral",
+        help="replay recorded model outputs to compare task performance",
+    )
+    p_behavioral.add_argument("--baseline", required=True, help="baseline instruction file")
+    p_behavioral.add_argument("--candidate", required=True, help="candidate instruction file")
+    p_behavioral.add_argument(
+        "--tasks", required=True, help="JSON task suite (tasks, provenance, rubric)"
+    )
+    p_behavioral.add_argument(
+        "--transcript", required=True, help="JSON transcript of recorded model outputs"
+    )
+    p_behavioral.add_argument("--artifacts", help="write the full audit artifact here")
+    p_behavioral.add_argument("--json", action="store_true", help="emit JSON")
+    p_behavioral.set_defaults(func=_cmd_behavioral)
 
     p_ci = sub.add_parser("ci", help="evaluate all changed resources vs a base ref")
     p_ci.add_argument("--base", default="origin/main", help="git base ref")

@@ -27,11 +27,110 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional
 
+import hashlib
+
 from aiharness.detect import resource_from_text
 from aiharness.expectations import run_expectation_checks
 from aiharness.judge import CachedJudge
 
 ModelFn = Callable[[str, str], str]  # (instructions, task_input) -> output
+
+
+def instructions_digest(text: str) -> str:
+    """Stable identity for a revision of an instruction file."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class TranscriptError(ValueError):
+    """A recorded transcript does not match the evaluation it is replayed into."""
+
+
+def replay_model_fn(
+    records: List[dict],
+    baseline_instructions: str,
+    candidate_instructions: str,
+    tasks: List["TaskCase"],
+) -> ModelFn:
+    """Build a model callable that replays recorded outputs.
+
+    The harness itself never calls a model: an orchestrator records real
+    outputs once, commits the transcript, and every later run replays it.
+    That keeps behavioral evaluation reproducible and runnable in CI
+    without network access.
+
+    Each record declares the instruction digest it was produced under, so
+    editing an instruction file invalidates its recordings instead of
+    silently replaying outputs the new text never produced — the same
+    provenance rule the judge cache follows.
+    """
+    if baseline_instructions == candidate_instructions:
+        raise TranscriptError(
+            "baseline and candidate instructions are identical; a replayed "
+            "comparison cannot attribute an output to either revision"
+        )
+    digests = {
+        instructions_digest(baseline_instructions): "baseline",
+        instructions_digest(candidate_instructions): "candidate",
+    }
+    inputs_by_id = {task.id: task.input for task in tasks}
+    table: dict = {}
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise TranscriptError(f"transcript record {index} is not an object")
+        missing = sorted(
+            {"task_id", "variant", "instructions_sha256", "output"} - set(record)
+        )
+        if missing:
+            raise TranscriptError(
+                f"transcript record {index} is missing key(s) {missing}"
+            )
+        variant = record["variant"]
+        if variant not in ("baseline", "candidate"):
+            raise TranscriptError(
+                f"transcript record {index} has unknown variant {variant!r}"
+            )
+        expected = digests.get(record["instructions_sha256"])
+        if expected is None:
+            raise TranscriptError(
+                f"transcript record {index} ({variant}, task {record['task_id']!r}) "
+                "was recorded against instructions that are not being evaluated; "
+                "re-record the transcript"
+            )
+        if expected != variant:
+            raise TranscriptError(
+                f"transcript record {index} claims variant {variant!r} but its "
+                f"digest matches the {expected} instructions"
+            )
+        task_id = record["task_id"]
+        if task_id not in inputs_by_id:
+            raise TranscriptError(
+                f"transcript record {index} refers to unknown task {task_id!r}"
+            )
+        key = (variant, inputs_by_id[task_id])
+        if key in table:
+            raise TranscriptError(
+                f"transcript has duplicate records for {variant} task {task_id!r}"
+            )
+        table[key] = record["output"]
+
+    by_instructions = {
+        baseline_instructions: "baseline",
+        candidate_instructions: "candidate",
+    }
+
+    def model_fn(instructions: str, task_input: str) -> str:
+        variant = by_instructions.get(instructions)
+        if variant is None:  # pragma: no cover - unreachable via run_behavioral_eval
+            raise TranscriptError("replay received unknown instructions")
+        try:
+            return table[(variant, task_input)]
+        except KeyError:
+            raise TranscriptError(
+                f"transcript has no {variant} record for the task with input "
+                f"{task_input[:60]!r}"
+            ) from None
+
+    return model_fn
 
 
 @dataclass

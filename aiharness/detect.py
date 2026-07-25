@@ -67,7 +67,20 @@ def detect_type(path: str, text: str) -> ResourceType:
     return ResourceType.PROMPT
 
 
-def resource_from_text(path: str, text: str, type_override: Optional[str] = None) -> Resource:
+def resource_from_text(
+    path: str,
+    text: str,
+    type_override: Optional[str] = None,
+    base_dir: Optional[str] = None,
+) -> Resource:
+    """Build a resource from text.
+
+    ``base_dir`` supplies the repository context used by the on-disk
+    checks (relative links, declared scripts). It stays ``None`` for a
+    pure in-memory analysis; a caller comparing two revisions of the
+    same file passes the same ``base_dir`` for both so that a
+    pre-existing defect cannot be attributed to the change.
+    """
     if type_override is not None:
         try:
             rtype = ResourceType(type_override.lower())
@@ -94,12 +107,28 @@ def resource_from_text(path: str, text: str, type_override: Optional[str] = None
         frontmatter=frontmatter,
         body=body,
         frontmatter_error=fm_error,
+        base_dir=base_dir,
     )
 
 
-def load_resource(path: str, type_override: Optional[str] = None) -> Resource:
+def load_resource(
+    path: str,
+    type_override: Optional[str] = None,
+    logical_path: Optional[str] = None,
+) -> Resource:
+    """Load a resource from disk.
+
+    ``logical_path`` overrides the path used for type detection and
+    provider matching while the file is still read from ``path``. A
+    comparison passes the repository-relative name so that the same
+    text is classified identically no matter where the checkout lives.
+    """
     p = Path(path)
     text = p.read_text(encoding="utf-8")
-    resource = resource_from_text(path, text, type_override=type_override)
-    resource.base_dir = str(p.resolve().parent)
+    resource = resource_from_text(
+        logical_path or path,
+        text,
+        type_override=type_override,
+        base_dir=str(p.resolve().parent),
+    )
     return resource

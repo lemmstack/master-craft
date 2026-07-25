@@ -49,7 +49,13 @@ def _clamp(score: float) -> float:
 def analyzer(metric_id: str, name: str, weights: Dict[ResourceType, float]):
     def decorate(fn):
         def wrapped(resource: Resource) -> MetricResult:
-            if resource.type not in weights:
+            # A metric carrying no weight for this resource type is not
+            # applicable, whether the type was omitted or configured to
+            # zero. Such a metric does not run: an executed analyzer
+            # publishes a sub-score and findings for a property the type
+            # is not being judged on, which reads as a real result in
+            # JSON output and in the metric table.
+            if not weights.get(resource.type, 0.0):
                 return MetricResult(
                     id=metric_id,
                     name=name,

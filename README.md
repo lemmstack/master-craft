@@ -29,11 +29,55 @@ aiharness compare prompts/summarize.md --git-base origin/main
 aiharness check prompts/summarize.md
 aiharness graph --repo .
 aiharness prove prompts/summarize.md --runs 10
+aiharness behavioral --baseline old.md --candidate new.md \
+  --tasks tasks.json --transcript recorded.json
 aiharness ci --base origin/main
 ```
 
 Exit codes are `0` for pass, `1` for a failed quality/policy gate, and `2` for a
 usage or configuration error.
+
+## Did this change improve or degrade the resource?
+
+That question has two different answers, and `compare`/`ci` report both rather
+than collapsing them:
+
+| Field | Question it answers |
+|---|---|
+| `direction` | Did this change make the resource better or worse? |
+| `verdict` | May CI accept the candidate? |
+| `gate` | Which non-compensable rule forced the verdict, if any |
+
+They differ whenever a resource is improved but still not good enough. A change
+that repairs three of four defects reports `direction: improved` with
+`verdict: degraded` and `gate: policy_failure` — the gate still blocks the
+merge, and the report still says the change moved in the right direction.
+Nothing that is merely wrong with the candidate is ever attributed to the change.
+
+Three properties make that signal trustworthy, each pinned by the metamorphic
+suite in `tests/test_change_invariants.py`:
+
+- **Symmetric analysis context.** Both revisions are analyzed under the same
+  logical path and the same base directory. `ci` reads the baseline from
+  `git show` (in memory) and the candidate from the worktree (on disk); without
+  alignment only the candidate would resolve relative links and declared
+  scripts, so every pre-existing broken link would surface as a defect the
+  change introduced. A file compared against itself is always `neutral`.
+- **Type stability.** Type detection follows the repository-relative name, not
+  the absolute path of the checkout, so a checkout under a directory named
+  `skills/` or `prompts/` cannot score the two revisions against different
+  weight profiles. When a change genuinely alters the detected type, the result
+  carries `comparable: false` and the report warns that the delta is not a
+  like-for-like measurement.
+- **Improvement stays visible under the cap.** The reported `total` saturates at
+  the catastrophic cap, so two revisions that share one unfixed catastrophic
+  metric report identical totals. Direction is measured on `uncapped_total`
+  instead, which keeps real progress on every other metric visible while the cap
+  still governs the reported score and grade.
+
+Repairs are reported explicitly as well: `resolved_criticals` and
+`resolved_validation_errors` list the defects the change fixed, so improvement in
+the authoritative layers is visible rather than merely "not a regression".
 
 ## Architecture
 
@@ -245,17 +289,64 @@ The integration test exercises graph edges, hook schema validation, script
 validation, and offload analysis together. These capabilities therefore cannot
 silently regress while line coverage remains high.
 
+### Change-signal invariants
+
+`tests/test_change_invariants.py` asserts properties that must hold for any
+resource, whatever the analyzers score it: a revision compared against itself is
+`neutral` and introduces no regressions; both revisions are analyzed in the same
+context; reverting a change inverts its direction with an equal and opposite
+delta; and an improvement stays visible when a pre-existing catastrophic defect
+is left unfixed. These are metamorphic properties, so they hold without anyone
+labeling what a "good" resource looks like — which is what makes them a check on
+the analyzers rather than a restatement of them.
+
+### Behavioral replay corpus
+
+`benchmarks/corpus/behavioral/` holds two revisions of a commit-message
+instruction, a two-task suite with deterministic assertions, and a recorded
+transcript. It runs in CI, so the behavioral path stays executed rather than
+merely covered.
+
 ## Behavioral evaluation
 
-`run_behavioral_eval` can execute baseline and candidate instructions over the
-same fixed tasks. Deterministic assertions decide first. Ties may be evaluated
-by a provenance-aware, content-addressed, order-swapped judge. Model and judge
-provenance is mandatory, JSON-safe, included in cache keys, and checked again
-on cache reads. Artifacts record model/provider/version, settings, rubric
-version, and decisions.
+The static layers assess how an instruction *reads*. Only this layer measures
+what a model *does* with it, and it is the only place the word "performance"
+applies.
+
+`run_behavioral_eval` executes baseline and candidate instructions over the same
+fixed tasks. Deterministic assertions decide first. Ties may be evaluated by a
+provenance-aware, content-addressed, order-swapped judge. Model and judge
+provenance is mandatory, JSON-safe, included in cache keys, and checked again on
+cache reads. Artifacts record model/provider/version, settings, rubric version,
+and decisions.
+
+### Running it from the CLI
+
+The harness never calls a model itself. An orchestrator records outputs for both
+revisions once and commits the transcript; `aiharness behavioral` replays it,
+which keeps the evaluation deterministic and runnable in CI without network
+access:
+
+```bash
+aiharness behavioral --baseline old.md --candidate new.md \
+  --tasks tasks.json --transcript recorded.json [--artifacts audit.json] [--json]
+```
+
+The task suite declares `provenance` (provider, model, settings,
+evaluation_version), an optional `rubric`, and `tasks[]` with an `id`, an
+`input`, and `assertions` using the same schema as `.aiharness.json` specs. Each
+transcript record carries `task_id`, `variant` (`baseline` or `candidate`),
+`output`, and the `instructions_sha256` it was recorded under. Editing either
+instruction file invalidates its recordings instead of replaying outputs the new
+text never produced; a missing record is an error rather than a silent tie.
+
+Exit status is `1` when the candidate lost on task performance, `0` otherwise.
+`benchmarks/corpus/behavioral/` holds a committed suite that runs in CI.
 
 A cached judgment enables deterministic replay; it does not make the original
-model call deterministic or establish semantic truth.
+model call deterministic or establish semantic truth. A replayed transcript
+shows what the recorded model did on those tasks — it is not evidence about
+other models, other tasks, or a rerun at a different temperature.
 
 ## CI
 
@@ -269,7 +360,8 @@ It runs:
 - determinism proofs;
 - mutation, false-positive, and integration regressions;
 - changed-resource policy gates;
-- repository graph analysis.
+- repository graph analysis;
+- behavioral replay of the committed transcript.
 
 Development/build dependencies are constrained in `constraints.txt`.
 
@@ -293,6 +385,10 @@ Development/build dependencies are constrained in `constraints.txt`.
 | Provider-specific Copilot, Cursor, Gemini, and MCP schemas | Not yet supported |
 | Embedded JSON/TOML/XML/template linting in Markdown | Not yet supported |
 | Hook lifecycle semantics beyond declaration shape | Not yet supported |
+| Improve/degrade direction separated from the policy gate | Supported; pinned by metamorphic invariants |
+| Behavioral comparison from the CLI | Supported via committed recorded transcripts |
+| Live model execution during evaluation | Not supported; the harness never calls a model |
+| Differential repository-graph comparison between revisions | Not yet supported |
 | Independently labeled held-out quality benchmark | Not yet supported |
 
 ## Remaining limitations
@@ -305,5 +401,11 @@ Development/build dependencies are constrained in `constraints.txt`.
   calibration by provider and resource type.
 - The 14-case curated corpus controls known false positives but is not external
   human validation.
-- Static evaluation cannot demonstrate improved model behavior; use behavioral
-  tasks and independent reviewers for that claim.
+- Static evaluation cannot demonstrate improved model behavior. The behavioral
+  layer can, but only for the recorded model, tasks, and settings named in its
+  provenance — it replays recordings and does not sample, so it reports no
+  uncertainty interval and generalizes to nothing beyond that transcript.
+- Repository-graph analysis is absolute rather than differential: `graph` reports
+  the current state of the reference tree, so a change that adds a cycle or
+  inflates an eager token footprint is caught as an error on the candidate, not
+  as a measured regression against the base revision.

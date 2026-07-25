@@ -76,6 +76,13 @@ class Scorecard:
     word_count: int
     critical_failures: List[dict] = field(default_factory=list)
     suppressions: List[dict] = field(default_factory=list)
+    # Weighted mean before the catastrophic cap. ``total`` saturates at
+    # CATASTROPHIC_TOTAL_CAP, so two revisions that both carry the same
+    # catastrophic metric report an identical ``total`` however much the
+    # rest of the resource changed. Comparisons read this field instead,
+    # which keeps a real improvement visible while the cap still governs
+    # the reported score and grade.
+    uncapped_total: float = 0.0
 
     @property
     def valid(self) -> bool:
@@ -90,6 +97,7 @@ class Scorecard:
             "path": self.path,
             "resource_type": self.resource_type,
             "total": round(self.total, 4),
+            "uncapped_total": round(self.uncapped_total, 4),
             "grade": self.grade,
             "valid": self.valid,
             "critical_failures": [dict(failure) for failure in self.critical_failures],
@@ -127,6 +135,7 @@ def build_scorecard(resource: Resource, as_of: str | None = None) -> Scorecard:
         if weight_sum
         else 100.0
     )
+    uncapped_total = total
     catastrophic = [
         metric for metric in applicable
         if metric.findings and metric.score < CATASTROPHIC_METRIC_THRESHOLD
@@ -138,6 +147,7 @@ def build_scorecard(resource: Resource, as_of: str | None = None) -> Scorecard:
         path=resource.path,
         resource_type=resource.type.value,
         total=total,
+        uncapped_total=uncapped_total,
         metrics=metrics,
         token_estimate=token_estimate(resource.raw),
         word_count=len(words_of(resource.raw)),

@@ -1,12 +1,20 @@
 """Compare two versions of a resource and reach a verdict.
 
-The verdict is a pure function of the two scorecards:
+The verdict is a pure function of the two scorecards, and it answers one
+question only: *did this change make the resource better or worse?* It
+is not a statement about whether the candidate passes policy — a change
+that repairs three of four defects is an improvement even though the
+resource still fails its gate. :func:`aiharness.orchestrator.evaluate_change`
+keeps the two separate as ``direction`` and ``verdict``.
 
 - ``improved``  — weighted total rose beyond the neutral band
 - ``degraded``  — weighted total fell beyond the neutral band
 - ``mixed``     — total stayed within the band but individual metrics
                   moved significantly in both directions
 - ``neutral``   — nothing moved significantly
+
+Movement is measured on the uncapped weighted total so that a defect the
+change did not fix cannot flatten the signal (see ``uncapped_total``).
 """
 from __future__ import annotations
 
@@ -58,11 +66,17 @@ class Comparison:
     improvements: List[MetricDelta] = field(default_factory=list)
     regressions: List[MetricDelta] = field(default_factory=list)
     critical_regressions: List[str] = field(default_factory=list)
+    resolved_criticals: List[str] = field(default_factory=list)
+    uncapped_delta: float = 0.0
+    comparable: bool = True
 
     def as_dict(self) -> dict:
         return {
             "verdict": self.verdict.value,
             "total_delta": round(self.total_delta, 4),
+            "uncapped_delta": round(self.uncapped_delta, 4),
+            "comparable": self.comparable,
+            "resolved_criticals": list(self.resolved_criticals),
             "baseline": self.baseline.as_dict(),
             "candidate": self.candidate.as_dict(),
             "metric_deltas": [d.as_dict() for d in self.metric_deltas],
@@ -103,23 +117,37 @@ def compare_scorecards(
     regressions = [d for d in significant if d.delta < 0]
 
     # Non-compensable gate: a critical failure present in the candidate
-    # but not in the baseline forces DEGRADED regardless of totals.
+    # but not in the baseline forces DEGRADED regardless of totals. The
+    # reverse — a critical failure the change resolved — is reported so
+    # that repairing a defect is visible rather than merely "not a
+    # regression".
     baseline_criticals = {f["id"] for f in baseline.critical_failures}
-    critical_regressions = sorted(
-        f["id"]
-        for f in candidate.critical_failures
-        if f["id"] not in baseline_criticals
-    )
+    candidate_criticals = {f["id"] for f in candidate.critical_failures}
+    critical_regressions = sorted(candidate_criticals - baseline_criticals)
+    resolved_criticals = sorted(baseline_criticals - candidate_criticals)
 
     total_delta = candidate.total - baseline.total
+    # Direction reads the uncapped totals: ``total`` saturates at the
+    # catastrophic cap, so an unfixed catastrophic metric would other-
+    # wise flatten every other movement to a delta of zero and report a
+    # genuine improvement as neutral.
+    uncapped_delta = candidate.uncapped_total - baseline.uncapped_total
+
+    # Two revisions classified as different resource types were scored
+    # against different weight profiles and budgets, so the delta between
+    # them is not a measurement of the change.
+    comparable = baseline.resource_type == candidate.resource_type
+
     if critical_regressions:
         verdict = Verdict.DEGRADED
-    elif total_delta >= neutral_band:
+    elif uncapped_delta >= neutral_band:
         verdict = Verdict.IMPROVED
-    elif total_delta <= -neutral_band:
+    elif uncapped_delta <= -neutral_band:
         verdict = Verdict.DEGRADED
     elif improvements and regressions:
         verdict = Verdict.MIXED
+    elif resolved_criticals:
+        verdict = Verdict.IMPROVED
     else:
         verdict = Verdict.NEUTRAL
 
@@ -132,6 +160,9 @@ def compare_scorecards(
         improvements=improvements,
         regressions=regressions,
         critical_regressions=critical_regressions,
+        resolved_criticals=resolved_criticals,
+        uncapped_delta=uncapped_delta,
+        comparable=comparable,
     )
 
 

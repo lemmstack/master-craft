@@ -1,6 +1,11 @@
 """Tests for provider-scoped validation and repository-aware links."""
 from aiharness.detect import load_resource, resource_from_text
-from aiharness.metrics import analyze_frontmatter, analyze_length_budget, analyze_links
+from aiharness.metrics import (
+    analyze_frontmatter,
+    analyze_length_budget,
+    analyze_links,
+    run_analyzers,
+)
 from aiharness.providers import get_adapter
 
 
@@ -71,3 +76,30 @@ class TestTokenEstimatorIdentity:
         resource = resource_from_text("prompts/p.txt", "Summarize the document.")
         details = analyze_length_budget(resource).details
         assert details["estimator"] == "chars_div_4_approximation"
+
+
+class TestInapplicableMetrics:
+    """A metric with no weight for a resource type is not being judged,
+    so it must not publish a sub-score or findings for that type."""
+
+    def test_zero_weighted_metrics_do_not_run(self):
+        resource = resource_from_text(
+            "references/api.md",
+            "# API\n\nThe endpoint returns JSON. Rate limits apply per key.\n",
+        )
+        inapplicable = {m.id: m for m in run_analyzers(resource) if m.weight == 0.0}
+        # References are not scored on imperatives or testable assertions.
+        assert {"actionability.imperatives", "actionability.assertions"} <= set(
+            inapplicable
+        )
+        for metric in inapplicable.values():
+            assert metric.score == 100.0
+            assert metric.findings == []
+            assert metric.details == {"applicable": False}
+
+    def test_applicable_metrics_still_report(self):
+        resource = resource_from_text(
+            "prompts/p.md", "Maybe consider summarizing something somehow.\n"
+        )
+        applicable = [m for m in run_analyzers(resource) if m.weight > 0]
+        assert any(m.findings for m in applicable)

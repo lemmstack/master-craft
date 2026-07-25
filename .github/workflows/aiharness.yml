@@ -114,4 +114,11 @@ jobs:
           aiharness ci --base "origin/${{ github.base_ref }}"
       - name: Repository reference graph analysis
         run: aiharness graph
+      - name: Behavioral replay (recorded transcript)
+        run: |
+          aiharness behavioral \
+            --baseline benchmarks/corpus/behavioral/baseline.md \
+            --candidate benchmarks/corpus/behavioral/candidate.md \
+            --tasks benchmarks/corpus/behavioral/tasks.json \
+            --transcript benchmarks/corpus/behavioral/transcript.json
 

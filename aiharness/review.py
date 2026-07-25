@@ -133,22 +133,40 @@ def render_comparison(
     gate: Optional[str] = None,
     findings=None,
     policy: Optional[dict] = None,
+    direction: Optional[str] = None,
 ) -> str:
     """Render a baseline-vs-candidate comparison as markdown.
 
     ``final_verdict``/``gate`` reflect post-gate outcomes (expectation
     failures, critical failures) so the report always matches the
-    machine-readable verdict.
+    machine-readable verdict. ``direction`` is the movement between the
+    two revisions, rendered alongside the verdict so a reader can tell
+    an improvement that still fails its gate from an actual regression.
     """
     verdict = (final_verdict or comp.verdict.value).upper()
+    change = (direction or comp.verdict.value).upper()
     lines = [
         "# AI Resource Change Evaluation",
         "",
         f"**Resource:** `{comp.candidate.path}`  ",
+        f"**Change direction:** **{change}**  ",
         f"**Verdict:** **{verdict}**  ",
         f"**Total:** {comp.baseline.total:.1f} → {comp.candidate.total:.1f} "
         f"({comp.total_delta:+.1f})",
     ]
+    if abs(comp.uncapped_delta - comp.total_delta) >= 0.05:
+        lines.append(
+            f"**Uncapped total:** {comp.baseline.uncapped_total:.1f} → "
+            f"{comp.candidate.uncapped_total:.1f} ({comp.uncapped_delta:+.1f}) "
+            "— the reported total is held at the catastrophic cap"
+        )
+    if not comp.comparable:
+        lines.append(
+            f"**Warning:** resource type changed "
+            f"({comp.baseline.resource_type} → {comp.candidate.resource_type}); "
+            "the two revisions were scored against different weight profiles, "
+            "so the delta is not a like-for-like measurement"
+        )
     if gate:
         lines.append(f"**Gate:** {gate} (non-compensable)")
     if policy:
@@ -188,6 +206,10 @@ def render_comparison(
         lines += ["", "## Improvements", ""]
         for d in comp.improvements:
             lines.append(f"- **{d.id}** rose {d.delta:.1f} points")
+    if comp.resolved_criticals:
+        lines += ["", "## Resolved critical failures", ""]
+        for crit_id in comp.resolved_criticals:
+            lines.append(f"- **{crit_id}** no longer fails")
     if findings:
         lines.extend(_findings_section(findings))
     if checks:
