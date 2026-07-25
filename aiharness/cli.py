@@ -123,6 +123,31 @@ def _append_step_summary(lines: List[str]) -> None:
             fh.write("\n".join(lines) + "\n")
 
 
+def _evaluate_new_resource(abs_path, rel, spec, cfg):
+    """Policy gate for a resource with no baseline: validity and a score
+    floor apply even when no expectation spec matches — a new resource
+    can never pass CI merely because it is unconfigured."""
+    result = review_resource(path=abs_path, spec=spec)
+    card = result["scorecard"]
+    line = f"{rel}: NEW RESOURCE — score {card['total']:.1f} (grade {card['grade']})"
+    ok = True
+    if not card["valid"]:
+        ids = ", ".join(f["id"] for f in card["critical_failures"])
+        line += f" — INVALID ({ids})"
+        ok = False
+    elif card["total"] < cfg.new_resource_min_score:
+        line += (
+            f" — below the new-resource floor ({cfg.new_resource_min_score:.1f})"
+        )
+        ok = False
+    if not result["checks_passed"]:
+        line += " — expectation checks FAILED"
+        ok = False
+    if spec is None:
+        line += " — warning: no expectation spec matches this path"
+    return ok, line
+
+
 def _cmd_ci(args) -> int:
     config_path = args.config or os.path.join(args.repo, ".aiharness.json")
     cfg = load_config(config_path)
@@ -140,32 +165,48 @@ def _cmd_ci(args) -> int:
     failed = False
     for rel in changed:
         abs_path = os.path.join(args.repo, rel)
+        if not os.path.exists(abs_path):
+            line = f"{rel}: deleted — skipped"
+            print(line)
+            summary.append(f"- {line}")
+            continue
         spec = spec_for_path(cfg, rel)
         baseline_text = git_show(args.repo, args.base, rel)
-        if baseline_text is None:
-            result = review_resource(path=abs_path, spec=spec)
-            card = result["scorecard"]
-            line = (
-                f"{rel}: NEW RESOURCE — score {card['total']:.1f} "
-                f"(grade {card['grade']})"
-            )
-            ok = result["checks_passed"]
-            if not ok:
-                line += " — expectation checks FAILED"
-                failed = True
+        try:
+            if baseline_text is None:
+                ok, line = _evaluate_new_resource(abs_path, rel, spec, cfg)
+                if not ok:
+                    failed = True
+                print(line)
+                summary.append(f"- {line}")
+                if annotations:
+                    kind = "notice" if ok else "error"
+                    print(f"::{kind} file={rel}::{line}")
+                continue
+        except UnicodeDecodeError:
+            line = f"{rel}: file is not valid UTF-8"
+            failed = True
             print(line)
             summary.append(f"- {line}")
             if annotations:
-                kind = "notice" if ok else "error"
-                print(f"::{kind} file={rel}::{line}")
+                print(f"::error file={rel}::{line}")
             continue
-        result = evaluate_change(
-            baseline_text=baseline_text,
-            candidate_path=abs_path,
-            name=rel,
-            spec=spec,
-            neutral_band=cfg.neutral_band,
-        )
+        try:
+            result = evaluate_change(
+                baseline_text=baseline_text,
+                candidate_path=abs_path,
+                name=rel,
+                spec=spec,
+                neutral_band=cfg.neutral_band,
+            )
+        except UnicodeDecodeError:
+            line = f"{rel}: file is not valid UTF-8"
+            failed = True
+            print(line)
+            summary.append(f"- {line}")
+            if annotations:
+                print(f"::error file={rel}::{line}")
+            continue
         verdict = result["verdict"]
         line = f"{rel}: {verdict.upper()} (total delta {result['total_delta']:+.1f})"
         if result["gate"]:
@@ -251,6 +292,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return args.func(args)
     except FileNotFoundError as exc:
         print(f"error: file not found: {exc.filename or exc}", file=sys.stderr)
+        return USAGE_ERROR
+    except UnicodeDecodeError as exc:
+        print(f"error: file is not valid UTF-8: {exc}", file=sys.stderr)
         return USAGE_ERROR
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

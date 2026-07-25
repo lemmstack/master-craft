@@ -128,6 +128,31 @@ _P = ResourceType.PROMPT
 _R = ResourceType.REFERENCE
 
 
+# Recognized frontmatter fields for Claude Code-style agents and skills.
+# See the README support matrix; other providers' formats are out of
+# scope and unknown fields are flagged rather than silently accepted.
+_KNOWN_FRONTMATTER_FIELDS = frozenset(
+    {
+        "name",
+        "description",
+        "tools",
+        "allowed-tools",
+        "model",
+        "color",
+        "disable-model-invocation",
+        "user-invocable",
+        "argument-hint",
+        "context",
+        "agent",
+        "hooks",
+        "license",
+        "version",
+        "metadata",
+        "when-to-use",
+    }
+)
+
+
 @analyzer(
     "structure.frontmatter",
     "Frontmatter validity",
@@ -158,6 +183,19 @@ def analyze_frontmatter(resource: Resource):
     if isinstance(description, str) and 0 < len(description) < 20:
         score -= 20.0
         findings.append("frontmatter 'description' is under 20 characters; too thin to route on")
+    unknown = sorted(set(resource.frontmatter) - _KNOWN_FRONTMATTER_FIELDS)
+    for field_name in unknown:
+        findings.append(
+            f"unknown frontmatter field '{field_name}' "
+            "(not a recognized Claude Code agent/skill field)"
+        )
+    score -= min(20.0, 5.0 * len(unknown))
+    tools = resource.frontmatter.get("tools")
+    if tools is not None and not isinstance(tools, (list, str)):
+        score -= 10.0
+        findings.append(
+            f"frontmatter 'tools' should be a list or string, got {type(tools).__name__}"
+        )
     return score, findings, {"fields": sorted(resource.frontmatter)}
 
 
@@ -398,7 +436,14 @@ def token_estimate(text: str) -> int:
 def analyze_length_budget(resource: Resource):
     estimate = token_estimate(resource.raw)
     budget = _TOKEN_BUDGETS[resource.type]
-    details = {"token_estimate": estimate, "budget": budget}
+    details = {
+        "token_estimate": estimate,
+        "budget": budget,
+        # This is a rough English-prose approximation, not a model
+        # tokenizer; code, Unicode, and non-English text can diverge
+        # materially. The identity is declared so consumers can judge.
+        "estimator": "chars_div_4_approximation",
+    }
     if estimate <= budget:
         return 100.0, [], details
     ratio = estimate / budget
@@ -543,20 +588,38 @@ def _slugify(title: str) -> str:
     {_A: 1.0, _S: 1.0, _P: 1.0, _R: 2.0},
 )
 def analyze_links(resource: Resource):
+    import os
+
     body = strip_code_fences(resource.body)
     anchors = {
         _slugify(m.group(2)) for m in _HEADING_LINE_RE.finditer(body)
     }
     findings = []
     checked = 0
+    files_checked = 0
     for target in _LINK_RE.findall(body):
-        if not target.startswith("#"):
+        if target.startswith("#"):
+            checked += 1
+            if target[1:].lower() not in anchors:
+                findings.append(
+                    f"internal link target '{target}' has no matching heading"
+                )
             continue
-        checked += 1
-        if target[1:].lower() not in anchors:
-            findings.append(f"internal link target '{target}' has no matching heading")
+        # Relative file links are verified only when the resource was
+        # loaded from disk; external/absolute targets are never probed.
+        if resource.base_dir is None:
+            continue
+        if "://" in target or target.startswith(("mailto:", "/", "\\")):
+            continue
+        rel_path = target.split("#", 1)[0]
+        if not rel_path:
+            continue
+        files_checked += 1
+        if not os.path.exists(os.path.join(resource.base_dir, rel_path)):
+            findings.append(f"relative link target '{rel_path}' does not exist")
     return 100.0 - len(findings) * 25.0, findings, {
         "anchors_checked": checked,
+        "files_checked": files_checked,
         "broken": len(findings),
     }
 

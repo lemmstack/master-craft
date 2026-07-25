@@ -57,6 +57,7 @@ class Comparison:
     metric_deltas: List[MetricDelta] = field(default_factory=list)
     improvements: List[MetricDelta] = field(default_factory=list)
     regressions: List[MetricDelta] = field(default_factory=list)
+    critical_regressions: List[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -67,6 +68,7 @@ class Comparison:
             "metric_deltas": [d.as_dict() for d in self.metric_deltas],
             "improvements": [d.id for d in self.improvements],
             "regressions": [d.id for d in self.regressions],
+            "critical_regressions": list(self.critical_regressions),
         }
 
 
@@ -100,8 +102,19 @@ def compare_scorecards(
     improvements = [d for d in significant if d.delta > 0]
     regressions = [d for d in significant if d.delta < 0]
 
+    # Non-compensable gate: a critical failure present in the candidate
+    # but not in the baseline forces DEGRADED regardless of totals.
+    baseline_criticals = {f["id"] for f in baseline.critical_failures}
+    critical_regressions = sorted(
+        f["id"]
+        for f in candidate.critical_failures
+        if f["id"] not in baseline_criticals
+    )
+
     total_delta = candidate.total - baseline.total
-    if total_delta >= neutral_band:
+    if critical_regressions:
+        verdict = Verdict.DEGRADED
+    elif total_delta >= neutral_band:
         verdict = Verdict.IMPROVED
     elif total_delta <= -neutral_band:
         verdict = Verdict.DEGRADED
@@ -118,6 +131,7 @@ def compare_scorecards(
         metric_deltas=deltas,
         improvements=improvements,
         regressions=regressions,
+        critical_regressions=critical_regressions,
     )
 
 

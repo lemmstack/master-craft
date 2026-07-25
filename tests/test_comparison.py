@@ -80,8 +80,14 @@ class TestComparisonPayload:
 
 class TestThresholds:
     def test_custom_threshold_widens_neutral_band(self):
+        # Non-critical degradation only (hedging/vagueness, no
+        # placeholders): the widened band absorbs the total delta.
+        hedgy = (
+            "You might possibly want to summarize things appropriately "
+            "as needed and handle stuff properly somehow.\n"
+        )
         baseline = resource_from_text("prompts/p.txt", CLEAN)
-        candidate = resource_from_text("prompts/p.txt", DEGRADED)
+        candidate = resource_from_text("prompts/p.txt", hedgy)
         result = compare_resources(baseline, candidate, neutral_band=1000.0)
         assert result.verdict in (Verdict.NEUTRAL, Verdict.MIXED)
 

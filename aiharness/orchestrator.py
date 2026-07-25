@@ -70,17 +70,21 @@ def evaluate_change(
     comp = compare_resources(baseline, candidate, neutral_band=neutral_band)
 
     checks = run_expectation_checks(candidate, spec) if spec else []
-    gate = None
     verdict = comp.verdict.value
+    gate = None
+    if comp.critical_regressions:
+        gate = "critical_failure"
     if checks and not checks_pass(checks):
         verdict = "degraded"
-        gate = "expectation_failure"
+        gate = gate or "expectation_failure"
 
     payload = comp.as_dict()
     payload["verdict"] = verdict
     payload["gate"] = gate
     payload["checks"] = [c.as_dict() for c in checks]
-    payload["report_markdown"] = render_comparison(comp)
+    payload["report_markdown"] = render_comparison(
+        comp, final_verdict=verdict, checks=checks or None, gate=gate
+    )
     return payload
 
 

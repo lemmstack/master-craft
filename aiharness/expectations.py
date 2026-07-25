@@ -41,12 +41,41 @@ DEFAULT_RESOURCE_GLOBS = [
     "references/**/*.md",
 ]
 
+KNOWN_SPEC_KEYS = frozenset(
+    {
+        "type",
+        "must_contain",
+        "must_not_contain",
+        "must_match",
+        "must_not_match",
+        "required_sections",
+        "max_tokens",
+        "min_score",
+    }
+)
+KNOWN_CONFIG_KEYS = frozenset(
+    {"resource_globs", "resources", "neutral_band", "new_resource_min_score"}
+)
+MAX_REGEX_LENGTH = 500
+
+
+def validate_spec(spec: dict, context: str = "spec") -> None:
+    """Reject unknown expectation keys — a silently ignored typo in a
+    hard gate is a security hole, not a convenience."""
+    unknown = sorted(set(spec) - KNOWN_SPEC_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{context}: unknown expectation key(s) {unknown}; "
+            f"known keys: {sorted(KNOWN_SPEC_KEYS)}"
+        )
+
 
 @dataclass
 class HarnessConfig:
     resource_globs: List[str] = field(default_factory=lambda: list(DEFAULT_RESOURCE_GLOBS))
     resources: dict = field(default_factory=dict)
     neutral_band: float = 1.0
+    new_resource_min_score: float = 70.0
 
 
 @dataclass
@@ -69,6 +98,14 @@ def load_config(path: str) -> HarnessConfig:
         data = json.loads(p.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"invalid JSON in {path}: {exc}") from exc
+    unknown = sorted(set(data) - KNOWN_CONFIG_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{path}: unknown config key(s) {unknown}; "
+            f"known keys: {sorted(KNOWN_CONFIG_KEYS)}"
+        )
+    for pattern, spec in data.get("resources", {}).items():
+        validate_spec(spec, context=f"{path}: resources[{pattern!r}]")
     cfg = HarnessConfig()
     if "resource_globs" in data:
         cfg.resource_globs = list(data["resource_globs"])
@@ -76,6 +113,8 @@ def load_config(path: str) -> HarnessConfig:
         cfg.resources = dict(data["resources"])
     if "neutral_band" in data:
         cfg.neutral_band = float(data["neutral_band"])
+    if "new_resource_min_score" in data:
+        cfg.new_resource_min_score = float(data["new_resource_min_score"])
     return cfg
 
 
@@ -100,6 +139,7 @@ def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
     from aiharness.metrics import token_estimate
     from aiharness.scorecard import build_scorecard
 
+    validate_spec(spec)
     results: List[CheckResult] = []
     text = resource.raw
 
@@ -123,6 +163,18 @@ def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
         )
     for key, positive in (("must_match", True), ("must_not_match", False)):
         for i, pattern in enumerate(spec.get(key, [])):
+            if len(pattern) > MAX_REGEX_LENGTH:
+                results.append(
+                    CheckResult(
+                        id=f"{key}[{i}]",
+                        passed=False,
+                        message=(
+                            f"regex pattern is too long "
+                            f"({len(pattern)} > {MAX_REGEX_LENGTH} chars)"
+                        ),
+                    )
+                )
+                continue
             try:
                 matched = re.search(pattern, text) is not None
             except re.error as exc:
@@ -143,16 +195,24 @@ def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
                     f"regex {pattern!r} check failed",
                 )
             )
-    for i, section in enumerate(spec.get("required_sections", [])):
-        pattern = rf"(?im)^#{{1,6}}\s+.*{re.escape(section)}"
-        results.append(
-            _check(
-                f"required_sections[{i}]",
-                re.search(pattern, text) is not None,
-                f"section {section!r} present",
-                f"required section {section!r} is missing",
+    if "required_sections" in spec:
+        # Exact, normalized section-name matching: a hard gate must not
+        # fuzzy-match substrings of unrelated headings.
+        headings = {
+            m.group(1).strip().lower()
+            for m in re.finditer(r"(?m)^#{1,6}\s+(.+?)\s*$", text)
+        }
+        for i, section in enumerate(spec["required_sections"]):
+            wanted = section.strip().lower()
+            results.append(
+                _check(
+                    f"required_sections[{i}]",
+                    wanted in headings,
+                    f"section {section!r} present",
+                    f"required section {section!r} is missing "
+                    "(exact heading-name match, case-insensitive)",
+                )
             )
-        )
     if "max_tokens" in spec:
         estimate = token_estimate(text)
         limit = int(spec["max_tokens"])

@@ -32,6 +32,10 @@ class Resource:
     frontmatter: dict = field(default_factory=dict)
     body: str = ""
     frontmatter_error: Optional[str] = None
+    # Directory containing the resource when loaded from disk; enables
+    # relative-link existence checks. None for in-memory text (analysis
+    # then stays a pure function of the text).
+    base_dir: Optional[str] = None
 
 
 def _path_parts(path: str) -> list[str]:
@@ -95,5 +99,8 @@ def resource_from_text(
 
 def load_resource(path: str, type_override: Optional[str] = None) -> Resource:
     """Read a resource file from disk and detect its type."""
-    text = Path(path).read_text(encoding="utf-8")
-    return resource_from_text(path, text, type_override=type_override)
+    p = Path(path)
+    text = p.read_text(encoding="utf-8")
+    resource = resource_from_text(path, text, type_override=type_override)
+    resource.base_dir = str(p.resolve().parent)
+    return resource

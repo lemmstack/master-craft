@@ -2,7 +2,8 @@
 
 Reports are pure functions of their inputs (no timestamps, no
 environment) so the same analysis always renders byte-identical
-markdown.
+markdown. Comparison reports render the *final gated* verdict — the
+markdown can never disagree with the JSON payload or the exit code.
 """
 from __future__ import annotations
 
@@ -24,19 +25,34 @@ def _metric_table(metrics) -> List[str]:
     return lines
 
 
+def _checks_section(checks: List[CheckResult]) -> List[str]:
+    lines = ["", "## Expectation Checks", ""]
+    for c in checks:
+        status = "PASS" if c.passed else "FAIL"
+        lines.append(f"- [{status}] `{c.id}` — {c.message}")
+    return lines
+
+
 def render_review(card: Scorecard, checks: Optional[List[CheckResult]] = None) -> str:
     """Render the initial-creation analysis review as markdown."""
+    validity = "valid" if card.valid else "INVALID"
     lines = [
         "# AI Resource Review",
         "",
         f"**Resource:** `{card.path}`  ",
         f"**Type:** {card.resource_type}  ",
         f"**Score:** {card.total:.1f} / 100 (grade {card.grade})  ",
-        f"**Size:** ~{card.token_estimate} tokens, {card.word_count} words",
-        "",
-        "## Metrics",
+        f"**Validity:** {validity}  ",
+        f"**Size:** ~{card.token_estimate} tokens (chars/4 approximation), "
+        f"{card.word_count} words",
         "",
     ]
+    if card.critical_failures:
+        lines += ["## Critical Failures (non-compensable)", ""]
+        for failure in card.critical_failures:
+            lines.append(f"- **{failure['id']}**: {failure['message']}")
+        lines.append("")
+    lines += ["## Metrics", ""]
     lines.extend(_metric_table(card.metrics))
 
     findings = [(m.id, f) for m in card.metrics for f in m.findings if m.weight > 0]
@@ -60,24 +76,36 @@ def render_review(card: Scorecard, checks: Optional[List[CheckResult]] = None) -
     else:
         lines.append("Nothing actionable — the resource scores 100 on every applicable metric.")
 
-    if checks is not None and checks:
-        lines += ["", "## Expectation Checks", ""]
-        for c in checks:
-            status = "PASS" if c.passed else "FAIL"
-            lines.append(f"- [{status}] `{c.id}` — {c.message}")
+    if checks:
+        lines.extend(_checks_section(checks))
 
     return "\n".join(lines) + "\n"
 
 
-def render_comparison(comp: Comparison) -> str:
-    """Render a baseline-vs-candidate comparison as markdown."""
+def render_comparison(
+    comp: Comparison,
+    final_verdict: Optional[str] = None,
+    checks: Optional[List[CheckResult]] = None,
+    gate: Optional[str] = None,
+) -> str:
+    """Render a baseline-vs-candidate comparison as markdown.
+
+    ``final_verdict``/``gate`` reflect post-gate outcomes (expectation
+    failures, critical failures) so the report always matches the
+    machine-readable verdict.
+    """
+    verdict = (final_verdict or comp.verdict.value).upper()
     lines = [
         "# AI Resource Change Evaluation",
         "",
         f"**Resource:** `{comp.candidate.path}`  ",
-        f"**Verdict:** **{comp.verdict.value.upper()}**  ",
+        f"**Verdict:** **{verdict}**  ",
         f"**Total:** {comp.baseline.total:.1f} → {comp.candidate.total:.1f} "
         f"({comp.total_delta:+.1f})",
+    ]
+    if gate:
+        lines.append(f"**Gate:** {gate} (non-compensable)")
+    lines += [
         "",
         "## Metric deltas",
         "",
@@ -90,6 +118,12 @@ def render_comparison(comp: Comparison) -> str:
             f"| {d.id} | {d.baseline_score:.1f} | {d.candidate_score:.1f} "
             f"| {d.delta:+.1f}{marker} |"
         )
+    if comp.critical_regressions:
+        lines += ["", "## Critical regressions (non-compensable)", ""]
+        by_id = {f["id"]: f for f in comp.candidate.critical_failures}
+        for crit_id in comp.critical_regressions:
+            message = by_id.get(crit_id, {}).get("message", "")
+            lines.append(f"- **{crit_id}**: {message}")
     if comp.regressions:
         lines += ["", "## Regressions", ""]
         for d in comp.regressions:
@@ -98,4 +132,6 @@ def render_comparison(comp: Comparison) -> str:
         lines += ["", "## Improvements", ""]
         for d in comp.improvements:
             lines.append(f"- **{d.id}** rose {d.delta:.1f} points")
+    if checks:
+        lines.extend(_checks_section(checks))
     return "\n".join(lines) + "\n"

@@ -6,6 +6,7 @@
     "examples/references/**/*.md"
   ],
   "neutral_band": 1.0,
+  "new_resource_min_score": 70.0,
   "resources": {
     "examples/prompts/summarize.md": {
       "type": "prompt",
