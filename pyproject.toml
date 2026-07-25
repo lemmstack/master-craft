@@ -31,6 +31,9 @@ ignore = ["E501"]
 [tool.setuptools.packages.find]
 include = ["aiharness*"]
 
+[tool.setuptools.package-data]
+aiharness = ["py.typed"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--cov=aiharness --cov-report=term-missing --cov-fail-under=90"

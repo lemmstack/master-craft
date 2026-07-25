@@ -36,6 +36,25 @@ def _path_parts(path: str) -> list[str]:
     return [p.lower() for p in PurePosixPath(path.replace("\\", "/")).parts]
 
 
+# Plain-Markdown instruction files, whichever tool reads them. Scored as
+# prompts because that is what they are: standing instructions, not
+# reference material to be looked up.
+_INSTRUCTION_FILES = {
+    "agents.md",
+    "agents.override.md",
+    "claude.md",
+    "gemini.md",
+    "conventions.md",
+    "copilot-instructions.md",
+    ".cursorrules",
+    ".windsurfrules",
+}
+# Machine-readable configuration, scored by schema validation only.
+_CONFIG_FILES = {"mcp.json", ".mcp.json"}
+# Rule directories across vendors: a rule is an instruction, not a doc.
+_RULE_ROOTS = {".claude", ".cursor", ".windsurf", ".github", ".gemini", ".agents"}
+
+
 def detect_type(path: str, text: str) -> ResourceType:
     """Detect type with the nearest semantic directory taking precedence."""
     parts = _path_parts(path)
@@ -45,9 +64,17 @@ def detect_type(path: str, text: str) -> ResourceType:
 
     if name in ("settings.json", "settings.local.json") and ".claude" in dirs:
         return ResourceType.CONFIG
-    if name in ("agents.md", "agents.override.md", "claude.md"):
+    if name in _CONFIG_FILES:
+        return ResourceType.CONFIG
+    if name in _INSTRUCTION_FILES:
         return ResourceType.PROMPT
-    if ".claude" in dirs and "rules" in dirs and name.endswith(".md"):
+    # Cursor project rules carry their own extension.
+    if name.endswith(".mdc"):
+        return ResourceType.PROMPT
+    # Copilot path-scoped instructions and reusable prompts.
+    if name.endswith((".instructions.md", ".prompt.md")):
+        return ResourceType.PROMPT
+    if "rules" in dirs and name.endswith(".md") and _RULE_ROOTS & set(dirs):
         return ResourceType.PROMPT
     if name in ("skill.md", "skill.yaml"):
         return ResourceType.SKILL

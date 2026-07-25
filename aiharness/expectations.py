@@ -38,13 +38,46 @@ import regex as safe_regex
 from aiharness.detect import Resource
 from aiharness.jsonutil import DuplicateKeyError, loads_strict
 
+# Discovery is deliberately cross-vendor. A resource the harness never
+# discovers is a resource its gates never protect, so a repository that
+# uses Cursor, Copilot, Gemini, or MCP alongside (or instead of) any one
+# vendor is covered by default rather than by configuration.
 DEFAULT_RESOURCE_GLOBS = [
+    # -- open, cross-vendor instruction files -------------------------
     "AGENTS.md",
     "AGENTS.override.md",
     "CLAUDE.md",
+    "GEMINI.md",
+    "CONVENTIONS.md",
     "**/AGENTS.md",
     "**/AGENTS.override.md",
     "**/CLAUDE.md",
+    "**/GEMINI.md",
+    # -- Cursor -------------------------------------------------------
+    ".cursor/rules/**/*.mdc",
+    ".cursor/rules/*.mdc",
+    "**/.cursor/rules/**/*.mdc",
+    ".cursorrules",
+    # -- GitHub Copilot -----------------------------------------------
+    ".github/copilot-instructions.md",
+    ".github/instructions/**/*.instructions.md",
+    ".github/instructions/*.instructions.md",
+    ".github/prompts/**/*.prompt.md",
+    ".github/prompts/*.prompt.md",
+    "**/*.instructions.md",
+    "**/*.prompt.md",
+    # -- Windsurf -----------------------------------------------------
+    ".windsurf/rules/**/*.md",
+    ".windsurf/rules/*.md",
+    ".windsurfrules",
+    # -- Gemini -------------------------------------------------------
+    ".gemini/**/*.md",
+    # -- Model Context Protocol ---------------------------------------
+    ".mcp.json",
+    "mcp.json",
+    "**/.mcp.json",
+    "**/mcp.json",
+    # -- Agent Skills and Claude Code ---------------------------------
     ".agents/skills/**/SKILL.md",
     "**/.agents/skills/**/SKILL.md",
     ".claude/skills/**/SKILL.md",

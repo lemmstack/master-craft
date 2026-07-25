@@ -87,7 +87,7 @@
     "id": "agents-md-precedence",
     "category": "instruction-discovery",
     "path": "AGENTS.md",
-    "expected_provider": "generic",
+    "expected_provider": "agents-md",
     "content": "# Repository instructions\n\nRead the nearest applicable instruction file before editing. Follow more-specific nested guidance for files in its scope. Run the documented tests, preserve unrelated changes, and report any verification that could not be completed.\n"
   },
   {
@@ -96,5 +96,61 @@
     "path": "references/provider-standards.md",
     "expected_provider": "generic",
     "content": "# Provider standards\n\nUse the provider's current official documentation as the authority for syntax and field semantics. Record the pinned standard date, distinguish required fields from recommendations, and link to https://agentskills.io/specification for the open skill format.\n"
+  },
+  {
+    "id": "cursor-auto-attached-rule",
+    "category": "cursor-rules",
+    "path": ".cursor/rules/typescript-style.mdc",
+    "expected_provider": "cursor",
+    "content": "---\ndescription: TypeScript conventions for the web package\nglobs:\n  - \"packages/web/**/*.ts\"\n  - \"packages/web/**/*.tsx\"\nalwaysApply: false\n---\n\n# TypeScript style\n\nPrefer explicit return types on exported functions. Never widen a type to `any` to silence a compiler error; narrow the input instead. Run `pnpm typecheck` before opening a review.\n"
+  },
+  {
+    "id": "cursor-always-applied-rule",
+    "category": "cursor-rules",
+    "path": ".cursor/rules/security.mdc",
+    "expected_provider": "cursor",
+    "content": "---\nalwaysApply: true\n---\n\n# Security baseline\n\nNever commit a credential. Read the secret from the environment and fail closed when it is absent. Log the failure without echoing the value.\n"
+  },
+  {
+    "id": "copilot-scoped-instructions",
+    "category": "copilot-instructions",
+    "path": ".github/instructions/python.instructions.md",
+    "expected_provider": "github-copilot",
+    "content": "---\napplyTo: \"**/*.py\"\ndescription: Python conventions for this repository\n---\n\n# Python\n\nFormat with ruff. Annotate public functions. Write a failing test before fixing a reported defect, and keep the assertion specific enough to fail for the original reason.\n"
+  },
+  {
+    "id": "copilot-agent-prompt",
+    "category": "copilot-prompts",
+    "path": ".github/prompts/security-review.prompt.md",
+    "expected_provider": "github-copilot",
+    "content": "---\nmode: agent\nmodel: gpt-5\ntools:\n  - codebase\n  - search\ndescription: Review a diff for security defects\n---\n\n# Security review\n\nRead the diff. Report each finding with a file reference and a concrete exploitation path. Never report a finding you cannot demonstrate with a specific input.\n"
+  },
+  {
+    "id": "copilot-repository-instructions",
+    "category": "copilot-instructions",
+    "path": ".github/copilot-instructions.md",
+    "expected_provider": "github-copilot",
+    "content": "# Project instructions\n\nBuild with `make build`. Run `make test` before proposing a change. Keep public interfaces stable; deprecate for one release before removing anything.\n"
+  },
+  {
+    "id": "mcp-stdio-and-remote-servers",
+    "category": "mcp-configuration",
+    "path": ".mcp.json",
+    "expected_provider": "mcp",
+    "content": "{\n  \"mcpServers\": {\n    \"filesystem\": {\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"./docs\"]\n    },\n    \"issues\": {\n      \"type\": \"http\",\n      \"url\": \"https://mcp.example.com/issues\",\n      \"headers\": {\"Authorization\": \"${env:ISSUES_TOKEN}\"}\n    }\n  }\n}\n"
+  },
+  {
+    "id": "mcp-vscode-servers-key",
+    "category": "mcp-configuration",
+    "path": ".vscode/mcp.json",
+    "expected_provider": "mcp",
+    "content": "{\n  \"servers\": {\n    \"docs\": {\n      \"type\": \"stdio\",\n      \"command\": \"uvx\",\n      \"args\": [\"mcp-server-docs\"],\n      \"env\": {\"DOCS_API_KEY\": \"$DOCS_API_KEY\"}\n    }\n  }\n}\n"
+  },
+  {
+    "id": "gemini-instruction-file",
+    "category": "instruction-discovery",
+    "path": "GEMINI.md",
+    "expected_provider": "agents-md",
+    "content": "# Repository guide\n\nRun the documented setup script before building. Follow the existing module layout. Never rewrite generated files by hand; regenerate them and commit the result.\n"
   }
 ]

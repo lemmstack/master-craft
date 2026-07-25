@@ -3,15 +3,28 @@
 Rule ids are a public contract. A project suppresses them by name, a
 policy references them, an orchestrator routes on them, and a stored
 report is compared against a later one by them. Renaming a rule without
-noticing silently disables every suppression written against it — the
-suppression stops matching and the finding reappears, or worse, a
-suppression written for a since-renamed rule sits in the tree forever
-looking effective.
+noticing leaves every suppression written against it pointing at nothing:
+the suppression stops matching and the finding reappears, or a stale
+suppression sits in the tree forever looking effective.
 
-This module is the single enumeration of every id the harness can emit.
-``tests/test_rule_catalog.py`` scans the source for rule-id literals and
-fails when one is absent here, so a new or renamed rule cannot ship
-undocumented.
+Two kinds of entry
+------------------
+
+**Concrete ids** are enumerated exactly. These are the ids a project will
+write into a suppression comment, so they are pinned one by one and
+``tests/test_rule_catalog.py`` fails if the source emits one that is not
+listed, or lists one the source no longer emits.
+
+**Namespaces** exist because some adapters compose ids from the resource
+kind and the offending field — ``claude.{kind}.frontmatter.{field}-type``
+expands over every kind and every field, and enumerating that product by
+hand would be a list nobody could keep true. Rather than pretend to an
+exhaustive enumeration, each namespace declares its owner and the pattern
+its ids follow, and the completeness test accepts an id whose namespace is
+registered.
+
+That distinction is the honest one: the catalog is exhaustive where it can
+be and explicit about where it is generative.
 """
 from __future__ import annotations
 
@@ -19,13 +32,82 @@ from typing import Dict, List
 
 CATALOG_VERSION = "1.0.0"
 
-# Authoritative and advisory findings, keyed by rule id.
-_FINDING_RULES: Dict[str, dict] = {
+#: Rule-id namespaces, each owned by one analysis layer.
+NAMESPACES: Dict[str, dict] = {
+    "agent-skills": {
+        "owner": "aiharness.providers.agent_skills",
+        "analysis_type": "schema",
+        "pattern": "agent-skills.<section>.<check>",
+        "description": "Open Agent Skills specification validation",
+    },
+    "agents-md": {
+        "owner": "aiharness.providers.agents_md",
+        "analysis_type": "schema",
+        "pattern": "agents-md.<section>.<check>",
+        "description": "AGENTS.md open instruction-file convention",
+    },
+    "claude": {
+        "owner": "aiharness.providers.claude_code",
+        "analysis_type": "schema",
+        "pattern": "claude.<kind>.<section>.<check>",
+        "description": "Claude Code resource schema; ids are composed from the "
+        "resource kind and the offending field",
+    },
+    "copilot": {
+        "owner": "aiharness.providers.copilot",
+        "analysis_type": "schema",
+        "pattern": "copilot.<kind>.<check>",
+        "description": "GitHub Copilot instructions and prompt files",
+    },
+    "cursor": {
+        "owner": "aiharness.providers.cursor",
+        "analysis_type": "schema",
+        "pattern": "cursor.<section>.<check>",
+        "description": "Cursor project rules (.mdc)",
+    },
+    "mcp": {
+        "owner": "aiharness.providers.mcp",
+        "analysis_type": "schema",
+        "pattern": "mcp.<section>.<check>",
+        "description": "Model Context Protocol server configuration",
+    },
+    "repo": {
+        "owner": "aiharness.repograph",
+        "analysis_type": "repository",
+        "pattern": "repo.<area>.<check>",
+        "description": "Repository graph, links, containment, and progressive disclosure",
+    },
+    "offload": {
+        "owner": "aiharness.offload",
+        "analysis_type": "repository",
+        "pattern": "offload.<area>.<check>",
+        "description": "Declared script validation and offloading opportunities",
+    },
+    "critical": {
+        "owner": "aiharness.scorecard",
+        "analysis_type": "heuristic",
+        "pattern": "critical.<check>",
+        "description": "Non-compensable validity failures derived from metrics",
+    },
+    "expectation": {
+        "owner": "aiharness.expectations",
+        "analysis_type": "schema",
+        "pattern": "expectation.<check-id>",
+        "description": "User-declared expectation checks, reported per declared check",
+    },
+    "policy": {
+        "owner": "aiharness.orchestrator",
+        "analysis_type": "schema",
+        "pattern": "policy.<profile-name>",
+        "description": "Policy floor and validity gate outcomes, per named profile",
+    },
+}
+
+# Concrete ids, verified against the source by tests/test_rule_catalog.py.
+_FINDING_RULES: Dict[str, tuple] = {
     # -- Agent Skills specification -----------------------------------
     "agent-skills.frontmatter.missing": ("schema", "error", "SKILL.md has no YAML frontmatter"),
     "agent-skills.frontmatter.unparseable": ("schema", "error", "frontmatter is not valid YAML"),
-    "agent-skills.frontmatter.name-required": ("schema", "error", "'name' is missing or empty"),
-    "agent-skills.frontmatter.description-required": ("schema", "error", "'description' is missing or empty"),
     "agent-skills.frontmatter.unknown-field": ("schema", "warning", "field is not in the pinned specification"),
     "agent-skills.frontmatter.name-length": ("schema", "error", "name exceeds the specified maximum"),
     "agent-skills.frontmatter.name-format": ("schema", "error", "name is not lowercase-hyphenated"),
@@ -37,11 +119,11 @@ _FINDING_RULES: Dict[str, dict] = {
     "agent-skills.frontmatter.metadata-values": ("schema", "error", "metadata keys and values must be strings"),
     "agent-skills.frontmatter.allowed-tools-type": ("schema", "error", "'allowed-tools' must be a string"),
     "agent-skills.location.dir-name-mismatch": ("schema", "error", "skill directory name does not match 'name'"),
-    # -- AGENTS.md open standard --------------------------------------
+    # -- AGENTS.md open convention ------------------------------------
     "agents-md.content.empty": ("schema", "error", "instruction file has no content"),
-    "agents-md.frontmatter.unexpected": ("schema", "warning", "AGENTS.md is plain Markdown; frontmatter is not part of the standard"),
-    "agents-md.structure.no-heading": ("schema", "warning", "instruction file has no headings to orient a reader"),
     "agents-md.content.no-instructions": ("schema", "warning", "no imperative guidance was found"),
+    "agents-md.frontmatter.unexpected": ("schema", "warning", "frontmatter is not part of the AGENTS.md convention"),
+    "agents-md.structure.no-heading": ("schema", "warning", "instruction file has no headings"),
     # -- Cursor project rules -----------------------------------------
     "cursor.frontmatter.missing": ("schema", "error", ".mdc rule has no frontmatter block"),
     "cursor.frontmatter.unparseable": ("schema", "error", "frontmatter is not valid YAML"),
@@ -49,53 +131,47 @@ _FINDING_RULES: Dict[str, dict] = {
     "cursor.frontmatter.description-type": ("schema", "error", "'description' must be a string"),
     "cursor.frontmatter.globs-type": ("schema", "error", "'globs' must be a string or list of strings"),
     "cursor.frontmatter.always-apply-type": ("schema", "error", "'alwaysApply' must be a boolean"),
-    "cursor.rule.never-activates": ("schema", "error", "rule can never activate: not always-applied, no globs, no description"),
-    "cursor.rule.description-recommended": ("schema", "warning", "an agent-requestable rule needs a description to be selected"),
-    # -- GitHub Copilot instructions and prompts ----------------------
+    "cursor.rule.never-activates": ("schema", "error", "rule declares no activation path and can never fire"),
+    "cursor.rule.description-recommended": ("schema", "warning", "auto-attached rule has no description"),
+    # -- GitHub Copilot -----------------------------------------------
+    "copilot.content.empty": ("schema", "error", "file has no content below its frontmatter"),
     "copilot.frontmatter.unparseable": ("schema", "error", "frontmatter is not valid YAML"),
     "copilot.frontmatter.unknown-field": ("schema", "warning", "field is not defined for this Copilot file type"),
+    "copilot.instructions.apply-to-missing": ("schema", "warning", "scoped instructions declare no applyTo glob"),
     "copilot.instructions.apply-to-type": ("schema", "error", "'applyTo' must be a string or list of strings"),
-    "copilot.instructions.apply-to-missing": ("schema", "warning", "a scoped instructions file should declare applyTo"),
     "copilot.prompt.mode-invalid": ("schema", "error", "'mode' must be ask, edit, or agent"),
     "copilot.prompt.tools-type": ("schema", "error", "'tools' must be a list of strings"),
-    "copilot.content.empty": ("schema", "error", "file has no content"),
-    # -- MCP server configuration -------------------------------------
-    "mcp.config.invalid-json": ("schema", "error", "file is not valid JSON"),
+    # -- Model Context Protocol ---------------------------------------
+    "mcp.config.invalid-json": ("schema", "error", "configuration is not valid JSON"),
     "mcp.config.root-type": ("schema", "error", "configuration root must be an object"),
-    "mcp.config.servers-type": ("schema", "error", "server collection must be an object"),
+    "mcp.config.servers-type": ("schema", "error", "server collection is missing or not an object"),
     "mcp.server.type-invalid": ("schema", "error", "server 'type' is not a known transport"),
-    "mcp.server.command-required": ("schema", "error", "a stdio server must declare a command"),
-    "mcp.server.url-required": ("schema", "error", "a remote server must declare a url"),
+    "mcp.server.command-required": ("schema", "error", "server declares no command and no url"),
+    "mcp.server.url-required": ("schema", "error", "remote server declares no url"),
     "mcp.server.args-type": ("schema", "error", "'args' must be a list of strings"),
-    "mcp.server.env-type": ("schema", "error", "'env' must be a mapping of strings"),
-    "mcp.server.unknown-field": ("schema", "warning", "field is not defined for an MCP server entry"),
-    "mcp.server.inline-secret": ("schema", "warning", "a credential appears to be inlined; reference an environment variable instead"),
-    # -- Claude Code --------------------------------------------------
-    "claude-code.frontmatter.missing": ("schema", "error", "resource requires frontmatter"),
-    "claude-code.frontmatter.unparseable": ("schema", "error", "frontmatter is not valid YAML"),
-    "claude-code.frontmatter.unknown-field": ("schema", "warning", "field is not in the pinned Claude Code schema"),
-    "claude-code.frontmatter.name-required": ("schema", "error", "'name' is required"),
-    "claude-code.frontmatter.name-format": ("schema", "error", "name format is invalid"),
-    "claude-code.frontmatter.description-required": ("schema", "error", "'description' is required"),
-    "claude-code.frontmatter.description-length": ("schema", "error", "description exceeds the maximum"),
-    "claude-code.frontmatter.tools-type": ("schema", "error", "'tools' has an invalid type"),
-    "claude-code.frontmatter.unknown-tool": ("schema", "warning", "tool name is not recognized"),
-    "claude-code.frontmatter.model-invalid": ("schema", "error", "model alias is not recognized"),
-    "claude-code.frontmatter.effort-invalid": ("schema", "error", "effort level is not recognized"),
-    "claude-code.frontmatter.permission-mode-invalid": ("schema", "error", "permission mode is not recognized"),
-    "claude-code.frontmatter.color-invalid": ("schema", "error", "agent color is not recognized"),
-    "claude-code.frontmatter.max-turns-type": ("schema", "error", "'maxTurns' must be a positive integer"),
-    "claude-code.frontmatter.paths-type": ("schema", "error", "'paths' must be a list of strings"),
-    "claude-code.location.dir-name-mismatch": ("schema", "error", "skill directory does not match 'name'"),
-    "claude-code.location.file-name-mismatch": ("schema", "error", "agent file name does not match 'name'"),
-    "claude-code.settings.invalid-json": ("schema", "error", "settings file is not valid JSON"),
-    "claude-code.settings.root-type": ("schema", "error", "settings root must be an object"),
-    "claude-code.settings.hooks-type": ("schema", "error", "'hooks' must be an object"),
-    "claude-code.settings.hook-event-unknown": ("schema", "warning", "hook event is not recognized"),
-    "claude-code.settings.hook-matcher-type": ("schema", "error", "hook matcher entry has an invalid shape"),
-    "claude-code.settings.hook-entry-type": ("schema", "error", "hook entry has an invalid shape"),
-    "claude-code.settings.hook-type-unknown": ("schema", "error", "hook type is not recognized"),
-    "claude-code.settings.hook-command-required": ("schema", "error", "a command hook must declare a command"),
+    "mcp.server.env-type": ("schema", "error", "'env' must be a mapping"),
+    "mcp.server.unknown-field": ("schema", "warning", "field is not a defined MCP server option"),
+    "mcp.server.inline-secret": ("schema", "warning", "a credential appears to be inlined rather than referenced"),
+    # -- Claude Code (statically declared ids) ------------------------
+    "claude.agent.frontmatter.missing": ("schema", "error", "subagent requires frontmatter"),
+    "claude.agent.frontmatter.name-format": ("schema", "error", "subagent name format is invalid"),
+    "claude.agent.frontmatter.color-value": ("schema", "error", "agent color is not recognized"),
+    "claude.agent.frontmatter.hooks-type": ("schema", "error", "'hooks' has an invalid type"),
+    "claude.agent.frontmatter.isolation-value": ("schema", "error", "isolation mode is not recognized"),
+    "claude.agent.frontmatter.maxTurns-value": ("schema", "error", "'maxTurns' must be a positive integer"),
+    "claude.agent.frontmatter.mcpServers-type": ("schema", "error", "'mcpServers' has an invalid type"),
+    "claude.agent.frontmatter.mcpServers-entry": ("schema", "error", "an mcpServers entry has an invalid shape"),
+    "claude.agent.frontmatter.memory-value": ("schema", "error", "memory setting is not recognized"),
+    "claude.agent.frontmatter.permissionMode-value": ("schema", "error", "permission mode is not recognized"),
+    "claude.agent.frontmatter.skills-type": ("schema", "error", "'skills' must be a list of strings"),
+    "claude.hooks.entry-shape": ("schema", "error", "hook entry has an invalid shape"),
+    "claude.hooks.entry-type": ("schema", "error", "hook entry type is invalid"),
+    "claude.hooks.event-type": ("schema", "error", "hook event value has an invalid type"),
+    "claude.hooks.matcher-shape": ("schema", "error", "hook matcher has an invalid shape"),
+    "claude.hooks.unknown-event": ("schema", "warning", "hook event is not recognized"),
+    "claude.settings.hooks.type": ("schema", "error", "'hooks' must be an object"),
+    "claude.settings.json-invalid": ("schema", "error", "settings file is not valid JSON"),
+    "claude.settings.root-type": ("schema", "error", "settings root must be an object"),
     # -- Repository graph ---------------------------------------------
     "repo.link.escapes-repository": ("repository", "error", "link target resolves outside the repository"),
     "repo.link.target-missing": ("repository", "error", "link target does not exist"),
@@ -151,7 +227,7 @@ def _metric_rules() -> List[dict]:
 
 
 def catalog() -> List[dict]:
-    """Every rule id the harness can emit, sorted by id."""
+    """Every concrete rule id the harness declares, sorted by id."""
     entries: List[dict] = list(_metric_rules())
     for rule_id, (analysis_type, severity, description) in _FINDING_RULES.items():
         entries.append(
@@ -160,7 +236,7 @@ def catalog() -> List[dict]:
                 "name": rule_id,
                 "analysis_type": analysis_type,
                 "default_severity": severity,
-                # Authoritative errors are never suppressible; a project
+                # Authoritative errors are never suppressible: a project
                 # cannot annotate its way past a schema violation.
                 "suppressible": severity != "error",
                 "description": description,
@@ -180,9 +256,28 @@ def catalog() -> List[dict]:
     return sorted(entries, key=lambda entry: entry["id"])
 
 
+def namespaces() -> List[dict]:
+    return [
+        {"prefix": prefix, **details}
+        for prefix, details in sorted(NAMESPACES.items())
+    ]
+
+
 def known_rule_ids() -> set:
     return {entry["id"] for entry in catalog()}
 
 
+def is_known(rule_id: str) -> bool:
+    """True when ``rule_id`` is catalogued outright or falls under a
+    registered namespace."""
+    if rule_id in known_rule_ids():
+        return True
+    return rule_id.split(".", 1)[0] in NAMESPACES
+
+
 def as_dict() -> dict:
-    return {"catalog_version": CATALOG_VERSION, "rules": catalog()}
+    return {
+        "catalog_version": CATALOG_VERSION,
+        "namespaces": namespaces(),
+        "rules": catalog(),
+    }
