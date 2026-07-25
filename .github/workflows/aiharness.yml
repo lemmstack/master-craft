@@ -20,7 +20,16 @@ jobs:
       - name: Install pinned ruff
         run: pip install -c constraints.txt ruff
       - name: Lint
-        run: ruff check aiharness tests
+        run: |
+          set -o pipefail
+          ruff check aiharness tests 2>&1 | tee ruff.log
+      - name: Upload lint diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ruff-diagnostics
+          path: ruff.log
+          retention-days: 5
 
   tests:
     name: Test suite (coverage >= 90%) — py${{ matrix.python-version }}
@@ -37,7 +46,16 @@ jobs:
       - name: Install (pinned dev chain)
         run: pip install -c constraints.txt -e ".[dev]"
       - name: Run tests with coverage gate
-        run: python -m pytest
+        run: |
+          set -o pipefail
+          python -m pytest 2>&1 | tee pytest-${{ matrix.python-version }}.log
+      - name: Upload test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pytest-diagnostics-${{ matrix.python-version }}
+          path: pytest-${{ matrix.python-version }}.log
+          retention-days: 5
 
   wheel-install:
     name: Built-wheel install smoke test
