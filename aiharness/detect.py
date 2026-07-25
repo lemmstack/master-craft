@@ -1,9 +1,4 @@
-"""Resource loading and type detection.
-
-A resource is one of four types: agent, skill, prompt, or reference.
-Detection uses the file path and content only, so it is deterministic.
-An explicit type override always wins.
-"""
+"""Resource loading and deterministic type detection."""
 from __future__ import annotations
 
 import enum
@@ -15,6 +10,7 @@ from typing import Optional
 from aiharness.frontmatter import parse_frontmatter, split_frontmatter
 
 _HEADING_RE = re.compile(r"^#{1,6}\s+\S", re.MULTILINE)
+_REFERENCE_DIRS = {"references", "reference", "docs", "doc"}
 
 
 class ResourceType(str, enum.Enum):
@@ -32,9 +28,6 @@ class Resource:
     frontmatter: dict = field(default_factory=dict)
     body: str = ""
     frontmatter_error: Optional[str] = None
-    # Directory containing the resource when loaded from disk; enables
-    # relative-link existence checks. None for in-memory text (analysis
-    # then stays a pure function of the text).
     base_dir: Optional[str] = None
 
 
@@ -43,20 +36,23 @@ def _path_parts(path: str) -> list[str]:
 
 
 def detect_type(path: str, text: str) -> ResourceType:
-    """Detect the resource type from path hints and content shape."""
+    """Detect type with the nearest semantic directory taking precedence."""
     parts = _path_parts(path)
     name = parts[-1] if parts else ""
     dirs = parts[:-1]
     fm_text, body = split_frontmatter(text)
 
-    if name in ("skill.md", "skill.yaml") or any(d in ("skills", "skill") for d in dirs):
+    if name in ("skill.md", "skill.yaml"):
         return ResourceType.SKILL
-    if any(d in ("agents", "agent", "subagents") for d in dirs):
-        return ResourceType.AGENT
-    if any(d in ("prompts", "prompt") for d in dirs):
-        return ResourceType.PROMPT
-    if any(d in ("references", "reference", "docs", "doc") for d in dirs):
-        return ResourceType.REFERENCE
+    for directory in reversed(dirs):
+        if directory in _REFERENCE_DIRS:
+            return ResourceType.REFERENCE
+        if directory in ("agents", "agent", "subagents"):
+            return ResourceType.AGENT
+        if directory in ("prompts", "prompt", "commands"):
+            return ResourceType.PROMPT
+        if directory in ("skills", "skill"):
+            return ResourceType.SKILL
     if fm_text is not None:
         return ResourceType.AGENT
     if _HEADING_RE.search(body):
@@ -64,10 +60,7 @@ def detect_type(path: str, text: str) -> ResourceType:
     return ResourceType.PROMPT
 
 
-def resource_from_text(
-    path: str, text: str, type_override: Optional[str] = None
-) -> Resource:
-    """Build a Resource from in-memory text (no filesystem access)."""
+def resource_from_text(path: str, text: str, type_override: Optional[str] = None) -> Resource:
     if type_override is not None:
         try:
             rtype = ResourceType(type_override.lower())
@@ -98,7 +91,6 @@ def resource_from_text(
 
 
 def load_resource(path: str, type_override: Optional[str] = None) -> Resource:
-    """Read a resource file from disk and detect its type."""
     p = Path(path)
     text = p.read_text(encoding="utf-8")
     resource = resource_from_text(path, text, type_override=type_override)
