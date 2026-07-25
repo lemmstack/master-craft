@@ -1,25 +1,20 @@
 """Deterministic metric analyzers.
 
-Each analyzer is a pure function ``Resource -> MetricResult`` scoring one
-measurable property on a 0–100 scale. Weights vary by resource type; a
-weight of 0 marks a metric as not applicable for that type (its score is
-excluded from the weighted total but still reported).
-
-Everything here is computed from the resource text alone — no clocks, no
-randomness, no network, no filesystem — which is what makes the harness
-deterministic and provable.
+The metrics in this module are heuristic review signals, not authoritative
+schema validation.  Every prose-oriented analyzer consumes the same
+``operative_prose`` representation so examples, templates, code, quotes, and
+comments cannot accidentally become merge-blocking instructions.
 """
 from __future__ import annotations
 
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List
 
 from aiharness.detect import Resource, ResourceType
-
-# ---------------------------------------------------------------------------
-# Result type and registration
+from aiharness.textregions import instruction_lines, operative_prose
 
 
 @dataclass
@@ -51,9 +46,6 @@ def _clamp(score: float) -> float:
 
 
 def analyzer(metric_id: str, name: str, weights: Dict[ResourceType, float]):
-    """Register an analyzer. The wrapped function returns
-    (score, findings, details); the wrapper attaches id/name/weight."""
-
     def decorate(fn):
         def wrapped(resource: Resource) -> MetricResult:
             score, findings, details = fn(resource)
@@ -75,15 +67,13 @@ def analyzer(metric_id: str, name: str, weights: Dict[ResourceType, float]):
     return decorate
 
 
-# ---------------------------------------------------------------------------
-# Text helpers
-
 _FENCE_BLOCK_RE = re.compile(r"^```.*?^```[ \t]*$", re.MULTILINE | re.DOTALL)
 _HEADING_LINE_RE = re.compile(r"^(#{1,6})\s+(.*)$", re.MULTILINE)
 _WORD_RE = re.compile(r"[A-Za-z0-9_']+")
 
 
 def strip_code_fences(text: str) -> str:
+    """Compatibility helper. New prose analyzers should use operative_prose."""
     return _FENCE_BLOCK_RE.sub("", text)
 
 
@@ -92,16 +82,14 @@ def words_of(text: str) -> List[str]:
 
 
 def sentences_of(text: str) -> List[str]:
-    """Split prose into sentences and standalone bullet/instruction lines,
-    excluding headings and code fences."""
-    prose = strip_code_fences(text)
-    prose = _HEADING_LINE_RE.sub("", prose)
+    """Split operative prose into sentences and instruction lines."""
+    prose = _HEADING_LINE_RE.sub("", operative_prose(text))
     parts: List[str] = []
     for line in prose.splitlines():
         line = line.strip()
         if not line:
             continue
-        line = re.sub(r"^[-*+]\s+|^\d+\.\s+", "", line)
+        line = re.sub(r"^[-*+]\s+|^\d+[.)]\s+", "", line)
         for chunk in re.split(r"(?<=[.!?])\s+", line):
             chunk = chunk.strip()
             if chunk and words_of(chunk):
@@ -119,8 +107,15 @@ def _count_phrases(text: str, phrases: List[str]) -> Dict[str, int]:
     return counts
 
 
-# ---------------------------------------------------------------------------
-# Structure
+def _line_normalized_score(hits: int, line_count: int, penalty: float) -> float:
+    """Normalize by instruction-bearing lines, not words.
+
+    Appending neutral filler therefore cannot dilute a pre-existing defect.
+    """
+    if hits <= 0:
+        return 100.0
+    return 100.0 - min(100.0, hits * penalty / max(min(line_count, 20), 1))
+
 
 _A = ResourceType.AGENT
 _S = ResourceType.SKILL
@@ -128,36 +123,7 @@ _P = ResourceType.PROMPT
 _R = ResourceType.REFERENCE
 
 
-# Recognized frontmatter fields for Claude Code-style agents and skills.
-# See the README support matrix; other providers' formats are out of
-# scope and unknown fields are flagged rather than silently accepted.
-_KNOWN_FRONTMATTER_FIELDS = frozenset(
-    {
-        "name",
-        "description",
-        "tools",
-        "allowed-tools",
-        "model",
-        "color",
-        "disable-model-invocation",
-        "user-invocable",
-        "argument-hint",
-        "context",
-        "agent",
-        "hooks",
-        "license",
-        "version",
-        "metadata",
-        "when-to-use",
-    }
-)
-
-
-@analyzer(
-    "structure.frontmatter",
-    "Frontmatter validity",
-    {_A: 3.0, _S: 3.0, _P: 0.0, _R: 0.0},
-)
+@analyzer("structure.frontmatter", "Frontmatter validity", {_A: 3.0, _S: 3.0, _P: 0.0, _R: 0.0})
 def analyze_frontmatter(resource: Resource):
     if resource.type not in (_A, _S):
         return 100.0, [], {"applicable": False}
@@ -167,11 +133,7 @@ def analyze_frontmatter(resource: Resource):
     if fm_text is None:
         return 0.0, ["frontmatter block is missing"], {}
     if resource.frontmatter_error is not None:
-        return (
-            20.0,
-            [f"frontmatter failed to parse: {resource.frontmatter_error}"],
-            {},
-        )
+        return 20.0, [f"frontmatter failed to parse: {resource.frontmatter_error}"], {}
     score = 100.0
     findings = []
     for required in ("name", "description"):
@@ -183,27 +145,18 @@ def analyze_frontmatter(resource: Resource):
     if isinstance(description, str) and 0 < len(description) < 20:
         score -= 20.0
         findings.append("frontmatter 'description' is under 20 characters; too thin to route on")
-    unknown = sorted(set(resource.frontmatter) - _KNOWN_FRONTMATTER_FIELDS)
-    for field_name in unknown:
-        findings.append(
-            f"unknown frontmatter field '{field_name}' "
-            "(not a recognized Claude Code agent/skill field)"
-        )
-    score -= min(20.0, 5.0 * len(unknown))
     tools = resource.frontmatter.get("tools")
     if tools is not None and not isinstance(tools, (list, str)):
         score -= 10.0
         findings.append(
             f"frontmatter 'tools' should be a list or string, got {type(tools).__name__}"
         )
+    # Provider adapters own versioned field allowlists. Keeping a second list
+    # here caused drift and false positives on newly introduced fields.
     return score, findings, {"fields": sorted(resource.frontmatter)}
 
 
-@analyzer(
-    "structure.headings",
-    "Heading hierarchy",
-    {_A: 2.0, _S: 2.0, _P: 1.0, _R: 3.0},
-)
+@analyzer("structure.headings", "Heading hierarchy", {_A: 2.0, _S: 2.0, _P: 1.0, _R: 3.0})
 def analyze_headings(resource: Resource):
     headings = [
         (len(m.group(1)), m.group(2).strip())
@@ -230,21 +183,11 @@ def analyze_headings(resource: Resource):
     for (prev_level, _), (level, title) in zip(headings, headings[1:], strict=False):
         if level > prev_level + 1:
             score -= 20.0
-            findings.append(
-                f"heading level skips from h{prev_level} to h{level} at '{title}'"
-            )
+            findings.append(f"heading level skips from h{prev_level} to h{level} at '{title}'")
     return score, findings, {"headings": len(headings)}
 
 
-# ---------------------------------------------------------------------------
-# Clarity
-
-
-@analyzer(
-    "clarity.sentence_length",
-    "Sentence length",
-    {_A: 2.0, _S: 2.0, _P: 2.0, _R: 2.0},
-)
+@analyzer("clarity.sentence_length", "Sentence length", {_A: 2.0, _S: 2.0, _P: 2.0, _R: 2.0})
 def analyze_sentence_length(resource: Resource):
     sentences = sentences_of(resource.body)
     if not sentences:
@@ -263,77 +206,39 @@ def analyze_sentence_length(resource: Resource):
 
 
 _VAGUE_TERMS = [
-    "as needed",
-    "as required",
-    "as appropriate",
-    "appropriately",
-    "appropriate",
-    "properly",
-    "etc",
-    "and so on",
-    "stuff",
-    "things",
-    "various",
-    "somehow",
-    "if necessary",
-    "accordingly",
-    "relevant parts",
+    "as needed", "as required", "as appropriate", "appropriately", "appropriate",
+    "properly", "etc", "and so on", "stuff", "things", "various", "somehow",
+    "if necessary", "accordingly", "relevant parts",
 ]
-
-
-@analyzer(
-    "clarity.ambiguity",
-    "Ambiguous language",
-    {_A: 2.0, _S: 2.0, _P: 2.0, _R: 1.5},
-)
-def analyze_ambiguity(resource: Resource):
-    prose = strip_code_fences(resource.body)
-    counts = _count_phrases(prose, _VAGUE_TERMS)
-    total_words = max(len(words_of(prose)), 1)
-    hits = sum(counts.values())
-    density = hits / total_words * 100.0
-    findings = [
-        f"vague term '{term}' appears {n} time(s)" for term, n in sorted(counts.items())
-    ]
-    return 100.0 - density * 12.0, findings, {"hits": hits, "density": round(density, 4)}
-
-
 _HEDGE_TERMS = [
-    "might",
-    "may",
-    "could",
-    "possibly",
-    "perhaps",
-    "maybe",
-    "probably",
-    "generally",
-    "usually",
-    "sometimes",
-    "somewhat",
-    "sort of",
-    "kind of",
+    "might", "may", "could", "possibly", "perhaps", "maybe", "probably",
+    "generally", "usually", "sometimes", "somewhat", "sort of", "kind of",
 ]
 
 
-@analyzer(
-    "clarity.hedging",
-    "Hedging language",
-    {_A: 1.5, _S: 1.5, _P: 1.5, _R: 1.0},
-)
-def analyze_hedging(resource: Resource):
-    prose = strip_code_fences(resource.body)
-    counts = _count_phrases(prose, _HEDGE_TERMS)
-    total_words = max(len(words_of(prose)), 1)
+@analyzer("clarity.ambiguity", "Ambiguous language", {_A: 2.0, _S: 2.0, _P: 2.0, _R: 1.5})
+def analyze_ambiguity(resource: Resource):
+    prose = operative_prose(resource.body)
+    counts = _count_phrases(prose, _VAGUE_TERMS)
     hits = sum(counts.values())
-    density = hits / total_words * 100.0
-    findings = [
-        f"hedge word '{term}' appears {n} time(s)" for term, n in sorted(counts.items())
-    ]
-    return 100.0 - density * 10.0, findings, {"hits": hits, "density": round(density, 4)}
+    lines = instruction_lines(resource.body)
+    findings = [f"vague term '{term}' appears {n} time(s)" for term, n in sorted(counts.items())]
+    return _line_normalized_score(hits, len(lines), 45.0), findings, {
+        "hits": hits, "instruction_lines": len(lines), "normalization": "instruction_lines_capped_20"
+    }
 
 
-# ---------------------------------------------------------------------------
-# Actionability
+@analyzer("clarity.hedging", "Hedging language", {_A: 1.5, _S: 1.5, _P: 1.5, _R: 1.0})
+def analyze_hedging(resource: Resource):
+    prose = operative_prose(resource.body)
+    counts = _count_phrases(prose, _HEDGE_TERMS)
+    hits = sum(counts.values())
+    lines = instruction_lines(resource.body)
+    findings = [f"hedge word '{term}' appears {n} time(s)" for term, n in sorted(counts.items())]
+    return _line_normalized_score(hits, len(lines), 35.0), findings, {
+        "hits": hits, "instruction_lines": len(lines), "normalization": "instruction_lines_capped_20"
+    }
+
 
 _IMPERATIVE_VERBS = {
     "add", "always", "answer", "apply", "avoid", "be", "call", "check", "close",
@@ -342,16 +247,11 @@ _IMPERATIVE_VERBS = {
     "list", "load", "log", "make", "mark", "must", "never", "open", "output",
     "parse", "prefer", "produce", "provide", "read", "remove", "rename", "report",
     "respond", "retry", "return", "review", "run", "save", "send", "set", "skip",
-    "stop", "summarize", "test", "treat", "update", "use", "validate", "verify",
-    "write",
+    "stop", "summarize", "test", "treat", "update", "use", "validate", "verify", "write",
 }
 
 
-@analyzer(
-    "actionability.imperatives",
-    "Imperative instructions",
-    {_A: 2.0, _S: 2.0, _P: 2.0, _R: 0.0},
-)
+@analyzer("actionability.imperatives", "Imperative instructions", {_A: 1.0, _S: 1.0, _P: 1.5, _R: 0.0})
 def analyze_imperatives(resource: Resource):
     sentences = sentences_of(resource.body)
     if not sentences:
@@ -362,34 +262,30 @@ def analyze_imperatives(resource: Resource):
         if not tokens:
             continue
         first = tokens[1] if tokens[0] == "please" and len(tokens) > 1 else tokens[0]
-        if first in _IMPERATIVE_VERBS:
+        if first in _IMPERATIVE_VERBS or re.search(r"\b(?:must|should|shall|do not|don't)\b", sentence, re.I):
             imperative += 1
     fraction = imperative / len(sentences)
     findings = []
-    if fraction < 0.5:
+    if fraction < 0.25:
         findings.append(
-            f"only {imperative} of {len(sentences)} instruction sentences open with an action verb"
+            f"only {imperative} of {len(sentences)} operative sentences are directly actionable"
         )
-    return fraction * 100.0, findings, {
-        "imperative": imperative,
-        "sentences": len(sentences),
+    # This is a supporting signal, not a genre purity test. Canonical guides
+    # contain explanation as well as commands and should not score 8/100.
+    return 60.0 + fraction * 40.0, findings, {
+        "imperative": imperative, "sentences": len(sentences), "floor": 60.0
     }
 
 
-@analyzer(
-    "actionability.examples",
-    "Concrete examples",
-    {_A: 1.5, _S: 2.0, _P: 0.5, _R: 1.5},
-)
+@analyzer("actionability.examples", "Concrete examples", {_A: 1.5, _S: 2.0, _P: 0.5, _R: 1.5})
 def analyze_examples(resource: Resource):
     fence_count = len(re.findall(r"^```", resource.body, re.MULTILINE)) // 2
     example_headings = sum(
-        1
-        for m in _HEADING_LINE_RE.finditer(resource.body)
-        if "example" in m.group(2).lower()
+        1 for m in _HEADING_LINE_RE.finditer(resource.body)
+        if "example" in m.group(2).lower() or "sample" in m.group(2).lower()
     )
     examples = fence_count + example_headings
-    word_count = len(words_of(strip_code_fences(resource.body)))
+    word_count = len(words_of(operative_prose(resource.body, strip_examples=False)))
     if examples > 0:
         return 100.0, [], {"examples": examples}
     if word_count < 300:
@@ -403,66 +299,49 @@ _ASSERTION_RE = re.compile(
 )
 
 
-@analyzer(
-    "actionability.assertions",
-    "Testable assertions",
-    {_A: 1.5, _S: 1.5, _P: 1.0, _R: 0.0},
-)
+@analyzer("actionability.assertions", "Testable assertions", {_A: 1.5, _S: 1.5, _P: 1.0, _R: 0.0})
 def analyze_assertions(resource: Resource):
-    prose = strip_code_fences(resource.body)
+    prose = operative_prose(resource.body)
     hits = len(_ASSERTION_RE.findall(prose))
     score = min(100.0, 60.0 + hits * 10.0)
     findings = []
     if hits == 0:
-        findings.append("no MUST/NEVER/ALWAYS style constraints; behavior is untestable")
+        findings.append("no explicit constraints were detected; consider stating success or failure conditions")
     return score, findings, {"assertions": hits}
 
 
-# ---------------------------------------------------------------------------
-# Efficiency
-
-_TOKEN_BUDGETS = {_P: 2000, _A: 5000, _S: 8000, _R: 12000}
+# Policy defaults, not provider standards. Projects can override these through
+# named policy profiles. The skill budget is intentionally conservative enough
+# to encourage progressive disclosure before an instruction file becomes huge.
+_TOKEN_BUDGETS = {_P: 2000, _A: 4000, _S: 5000, _R: 12000}
 
 
 def token_estimate(text: str) -> int:
     return math.ceil(len(text) / 4)
 
 
-@analyzer(
-    "efficiency.length_budget",
-    "Length budget",
-    {_A: 1.5, _S: 1.5, _P: 1.5, _R: 1.5},
-)
+@analyzer("efficiency.length_budget", "Length budget", {_A: 1.5, _S: 1.5, _P: 1.5, _R: 1.5})
 def analyze_length_budget(resource: Resource):
     estimate = token_estimate(resource.raw)
     budget = _TOKEN_BUDGETS[resource.type]
     details = {
         "token_estimate": estimate,
         "budget": budget,
-        # This is a rough English-prose approximation, not a model
-        # tokenizer; code, Unicode, and non-English text can diverge
-        # materially. The identity is declared so consumers can judge.
         "estimator": "chars_div_4_approximation",
+        "budget_source": "aiharness-default-policy-v2",
     }
     if estimate <= budget:
         return 100.0, [], details
     ratio = estimate / budget
-    return (
-        100.0 - (ratio - 1.0) * 50.0,
-        [f"estimated {estimate} tokens exceeds the {budget}-token budget for a {resource.type.value}"],
-        details,
-    )
+    return 100.0 - (ratio - 1.0) * 50.0, [
+        f"estimated {estimate} tokens exceeds the {budget}-token default policy budget for a {resource.type.value}"
+    ], details
 
 
-@analyzer(
-    "efficiency.redundancy",
-    "Redundancy",
-    {_A: 1.0, _S: 1.0, _P: 1.0, _R: 1.0},
-)
+@analyzer("efficiency.redundancy", "Redundancy", {_A: 1.0, _S: 1.0, _P: 1.0, _R: 1.0})
 def analyze_redundancy(resource: Resource):
     normalized = []
-    for line in strip_code_fences(resource.body).splitlines():
-        line = re.sub(r"^[-*+]\s+|^\d+\.\s+", "", line.strip())
+    for line in instruction_lines(resource.body):
         key = " ".join(w.lower() for w in words_of(line))
         if key:
             normalized.append(key)
@@ -472,50 +351,30 @@ def analyze_redundancy(resource: Resource):
     ratio = duplicates / len(normalized)
     findings = []
     if duplicates:
-        findings.append(f"{duplicates} of {len(normalized)} content lines are duplicates")
+        findings.append(f"{duplicates} of {len(normalized)} operative content lines are duplicates")
     return 100.0 - ratio * 200.0, findings, {
-        "lines": len(normalized),
-        "duplicates": duplicates,
+        "lines": len(normalized), "duplicates": duplicates
     }
 
 
 _FILLER_PHRASES = [
-    "please note that",
-    "it is important to",
-    "it should be noted",
-    "keep in mind that",
-    "remember that",
-    "needless to say",
-    "in order to",
-    "basically",
-    "simply",
-    "just",
-    "actually",
-    "really",
-    "very",
-    "quite",
+    "please note that", "it is important to", "it should be noted", "keep in mind that",
+    "remember that", "needless to say", "in order to", "basically", "simply", "just",
+    "actually", "really", "very", "quite",
 ]
 
 
-@analyzer(
-    "efficiency.filler",
-    "Filler phrases",
-    {_A: 1.0, _S: 1.0, _P: 1.0, _R: 1.0},
-)
+@analyzer("efficiency.filler", "Filler phrases", {_A: 1.0, _S: 1.0, _P: 1.0, _R: 1.0})
 def analyze_filler(resource: Resource):
-    prose = strip_code_fences(resource.body)
+    prose = operative_prose(resource.body)
     counts = _count_phrases(prose, _FILLER_PHRASES)
-    total_words = max(len(words_of(prose)), 1)
     hits = sum(counts.values())
-    density = hits / total_words * 100.0
-    findings = [
-        f"filler phrase '{p}' appears {n} time(s)" for p, n in sorted(counts.items())
-    ]
-    return 100.0 - density * 10.0, findings, {"hits": hits, "density": round(density, 4)}
+    lines = instruction_lines(resource.body)
+    findings = [f"filler phrase '{p}' appears {n} time(s)" for p, n in sorted(counts.items())]
+    return _line_normalized_score(hits, len(lines), 30.0), findings, {
+        "hits": hits, "instruction_lines": len(lines), "normalization": "instruction_lines_capped_20"
+    }
 
-
-# ---------------------------------------------------------------------------
-# Robustness
 
 _PLACEHOLDER_PATTERNS = [
     (re.compile(r"\bTODO\b"), "TODO"),
@@ -528,19 +387,9 @@ _PLACEHOLDER_PATTERNS = [
 ]
 
 
-_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
-
-
-@analyzer(
-    "robustness.placeholders",
-    "Unresolved placeholders",
-    {_A: 2.0, _S: 2.0, _P: 2.0, _R: 2.0},
-)
+@analyzer("robustness.placeholders", "Unresolved placeholders", {_A: 2.0, _S: 2.0, _P: 2.0, _R: 2.0})
 def analyze_placeholders(resource: Resource):
-    # Only operative prose counts: placeholders inside code fences or
-    # inline code spans are documentation of template syntax, not
-    # unfinished instructions.
-    prose = _INLINE_CODE_RE.sub("", strip_code_fences(resource.body))
+    prose = operative_prose(resource.body)
     findings = []
     for pattern, label in _PLACEHOLDER_PATTERNS:
         for match in pattern.findall(prose):
@@ -552,35 +401,44 @@ _STOPWORDS = {
     "a", "an", "and", "are", "at", "be", "by", "for", "from", "in", "is", "it",
     "of", "on", "or", "that", "the", "this", "to", "with", "you", "your",
 }
+_CONTEXT_WORDS = {
+    "if", "when", "unless", "except", "production", "test", "tests", "testing",
+    "development", "local", "remote", "binary", "text", "before", "after",
+}
 
 
-@analyzer(
-    "robustness.contradictions",
-    "Contradictory rules",
-    # Weighted heavily: no longer a validity gate (conditional rules can
-    # be false positives), so the score must carry the signal instead.
-    {_A: 3.0, _S: 3.0, _P: 3.0, _R: 2.0},
-)
+@analyzer("robustness.contradictions", "Contradictory rules", {_A: 1.0, _S: 1.0, _P: 1.0, _R: 0.5})
 def analyze_contradictions(resource: Resource):
     always_sents, never_sents = [], []
     for sentence in sentences_of(resource.body):
         lowered = sentence.lower()
         content = {
-            w for w in words_of(lowered) if w not in _STOPWORDS and w not in ("always", "never")
+            w for w in words_of(lowered)
+            if w not in _STOPWORDS and w not in ("always", "never")
         }
         if re.search(r"\balways\b", lowered):
             always_sents.append((sentence, content))
         if re.search(r"\bnever\b", lowered):
             never_sents.append((sentence, content))
     findings = []
+    seen_pairs = set()
     for a_sent, a_words in always_sents:
         for n_sent, n_words in never_sents:
-            if len(a_words & n_words) >= 2:
+            if a_sent == n_sent:
+                continue
+            pair = tuple(sorted((a_sent, n_sent)))
+            if pair in seen_pairs:
+                continue
+            shared = a_words & n_words
+            # Shared context words frequently describe complementary scopes,
+            # not contradictory actions. Require stronger lexical overlap.
+            meaningful = shared - _CONTEXT_WORDS
+            if len(meaningful) >= 3:
+                seen_pairs.add(pair)
                 findings.append(
-                    f"possible contradiction between 'always' rule ({a_sent!r}) "
-                    f"and 'never' rule ({n_sent!r})"
+                    f"possible contradiction between 'always' rule ({a_sent!r}) and 'never' rule ({n_sent!r})"
                 )
-    return 100.0 - len(findings) * 30.0, findings, {"conflicts": len(findings)}
+    return 100.0 - len(findings) * 20.0, findings, {"conflicts": len(findings)}
 
 
 _LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
@@ -591,18 +449,10 @@ def _slugify(title: str) -> str:
     return re.sub(r"\s+", "-", slug.strip())
 
 
-@analyzer(
-    "robustness.links",
-    "Internal link integrity",
-    {_A: 1.0, _S: 1.0, _P: 1.0, _R: 2.0},
-)
+@analyzer("robustness.links", "Internal link integrity", {_A: 1.0, _S: 1.0, _P: 1.0, _R: 2.0})
 def analyze_links(resource: Resource):
-    import os
-
-    body = strip_code_fences(resource.body)
-    anchors = {
-        _slugify(m.group(2)) for m in _HEADING_LINE_RE.finditer(body)
-    }
+    body = operative_prose(resource.body, strip_examples=False)
+    anchors = {_slugify(m.group(2)) for m in _HEADING_LINE_RE.finditer(strip_code_fences(resource.body))}
     findings = []
     checked = 0
     files_checked = 0
@@ -610,12 +460,8 @@ def analyze_links(resource: Resource):
         if target.startswith("#"):
             checked += 1
             if target[1:].lower() not in anchors:
-                findings.append(
-                    f"internal link target '{target}' has no matching heading"
-                )
+                findings.append(f"internal link target '{target}' has no matching heading")
             continue
-        # Relative file links are verified only when the resource was
-        # loaded from disk; external/absolute targets are never probed.
         if resource.base_dir is None:
             continue
         if "://" in target or target.startswith(("mailto:", "/", "\\")):
@@ -624,21 +470,16 @@ def analyze_links(resource: Resource):
         if not rel_path:
             continue
         files_checked += 1
-        if not os.path.exists(os.path.join(resource.base_dir, rel_path)):
-            findings.append(f"relative link target '{rel_path}' does not exist")
+        candidate = os.path.realpath(os.path.join(resource.base_dir, rel_path))
+        if not os.path.isfile(candidate):
+            findings.append(f"relative link target '{rel_path}' is not a readable file")
     return 100.0 - len(findings) * 25.0, findings, {
-        "anchors_checked": checked,
-        "files_checked": files_checked,
-        "broken": len(findings),
+        "anchors_checked": checked, "files_checked": files_checked, "broken": len(findings)
     }
 
-
-# ---------------------------------------------------------------------------
 
 ALL_ANALYZERS.sort(key=lambda a: a.metric_id)
 
 
 def run_analyzers(resource: Resource) -> List[MetricResult]:
-    """Run every registered analyzer against a resource; results are
-    sorted by metric id for stable output."""
     return [a(resource) for a in ALL_ANALYZERS]
