@@ -1,0 +1,94 @@
+# GitLab CI template for aiharness.
+#
+# Include it from a project's own .gitlab-ci.yml:
+#
+#   include:
+#     - remote: "https://raw.githubusercontent.com/lemmstack/master-craft/main/.gitlab-ci.yml"
+#
+# ...or copy the jobs below. Nothing here is specific to this repository
+# beyond AIHARNESS_PACKAGE, which points pip at the harness.
+#
+# The reports are what make this useful rather than another wall of job
+# log: GitLab renders the Code Quality report inline on the merge request
+# diff and the JUnit report in the test widget, so a reviewer sees which
+# resource regressed and why without opening the job at all.
+
+variables:
+  AIHARNESS_PACKAGE: "aiharness"
+  AIHARNESS_PYTHON_IMAGE: "python:3.11-slim"
+  # Merge request pipelines expose the branch point directly. Outside one,
+  # fall back to the project's default branch.
+  AIHARNESS_BASE: "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+  AIHARNESS_REPORTS: "aiharness-reports"
+
+.aiharness-base:
+  image: $AIHARNESS_PYTHON_IMAGE
+  variables:
+    # The harness resolves the merge base itself, which requires the
+    # history to be present. GitLab's default shallow clone does not have
+    # it, and the run would then compare against the branch tip and blame
+    # this branch for commits somebody else landed.
+    GIT_DEPTH: "0"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+    - pip install --disable-pip-version-check "$AIHARNESS_PACKAGE"
+    - mkdir -p "$AIHARNESS_REPORTS"
+    - |
+      if [ -z "$AIHARNESS_BASE" ]; then
+        git fetch --quiet origin "$CI_DEFAULT_BRANCH"
+        export AIHARNESS_BASE="origin/$CI_DEFAULT_BRANCH"
+      fi
+
+aiharness:resources:
+  extends: .aiharness-base
+  stage: test
+  script:
+    - |
+      aiharness ci --base "$AIHARNESS_BASE" \
+        --code-quality "$AIHARNESS_REPORTS/gl-code-quality-report.json" \
+        --junit "$AIHARNESS_REPORTS/aiharness-junit.xml" \
+        --sarif "$AIHARNESS_REPORTS/aiharness.sarif"
+    - aiharness ci --base "$AIHARNESS_BASE" --json > "$AIHARNESS_REPORTS/aiharness.json"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - $AIHARNESS_REPORTS/
+    reports:
+      codequality: $AIHARNESS_REPORTS/gl-code-quality-report.json
+      junit: $AIHARNESS_REPORTS/aiharness-junit.xml
+
+aiharness:graph:
+  extends: .aiharness-base
+  stage: test
+  script:
+    # Differential: a cycle or an oversized reference the branch inherited
+    # is reported, but only what this branch introduced fails the job.
+    - aiharness graph --base "$AIHARNESS_BASE" --json > "$AIHARNESS_REPORTS/graph.json"
+    - aiharness graph --base "$AIHARNESS_BASE"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - $AIHARNESS_REPORTS/graph.json
+
+aiharness:behavioral:
+  extends: .aiharness-base
+  stage: test
+  rules:
+    # Only meaningful once a recorded transcript exists in the repository.
+    - exists:
+        - benchmarks/corpus/behavioral/transcript.json
+  script:
+    - |
+      aiharness behavioral \
+        --baseline benchmarks/corpus/behavioral/baseline.md \
+        --candidate benchmarks/corpus/behavioral/candidate.md \
+        --tasks benchmarks/corpus/behavioral/tasks.json \
+        --transcript benchmarks/corpus/behavioral/transcript.json \
+        --json > "$AIHARNESS_REPORTS/behavioral.json"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - $AIHARNESS_REPORTS/behavioral.json

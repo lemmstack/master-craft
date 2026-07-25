@@ -422,9 +422,17 @@ def _cmd_ci(args) -> int:
         # Direction and verdict answer different questions, so the CI line
         # reports both: "this change helped but the file still fails its
         # floor" must not read the same as "this change broke something".
+        # A resource with no weighted metrics has no score to move, so
+        # reporting a delta of +0.0 for it would read as "measured, no
+        # change" rather than "never measured".
+        movement = (
+            f"total delta {result['total_delta']:+.1f}"
+            if result["candidate"].get("scored", True)
+            else "not scored; judged by schema and repository validation"
+        )
         line = (
             f"{rel}: {direction.upper()} change / {verdict.upper()} verdict "
-            f"(total delta {result['total_delta']:+.1f})"
+            f"({movement})"
         )
         if result["gate"]:
             line += f" [gate: {result['gate']}]"
@@ -559,6 +567,57 @@ def _cmd_behavioral(args) -> int:
     return GATE_FAILED if direction == "degraded" else OK
 
 
+def _graph_against_base(args, cfg, candidate_report, compare) -> int:
+    """Measure repository properties as a change rather than a state.
+
+    Without this, adopting the harness on an existing repository means
+    every pre-existing cycle or oversized reference blocks every
+    unrelated change. With it, a run answers the question a reviewer
+    actually has: did *this* change make the reference tree worse?
+    """
+    from aiharness.gitdiff import GitError, resolve_comparison_base, temporary_worktree
+    from aiharness.repograph import analyze_repository
+
+    base_rev, used_merge_base = resolve_comparison_base(args.repo, args.base)
+    try:
+        with temporary_worktree(args.repo, base_rev) as base_tree:
+            baseline_report = analyze_repository(
+                base_tree, cfg.resource_globs, max_depth=args.max_depth
+            )
+    except GitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+    diff = compare(baseline_report, candidate_report)
+    diff["base"] = args.base
+    diff["base_revision"] = base_rev
+    diff["used_merge_base"] = used_merge_base
+    if args.json:
+        _print_json(envelope("graph", diff))
+    else:
+        print(
+            f"Repository graph vs {args.base}: {diff['direction'].upper()} "
+            f"({len(diff['introduced'])} introduced, "
+            f"{len(diff['resolved'])} resolved)"
+        )
+        for finding in diff["introduced"]:
+            location = f" ({finding['path']})" if finding["path"] else ""
+            print(
+                f"[INTRODUCED {finding['severity'].upper()}] "
+                f"{finding['rule_id']}{location} — {finding['message']}"
+            )
+        for finding in diff["resolved"]:
+            print(f"[RESOLVED] {finding['rule_id']} — {finding['message']}")
+        for source, delta in sorted(diff["token_footprint_deltas"].items()):
+            print(
+                f"{source}: eager {delta['eager_tokens']:+d} tokens, "
+                f"transitive {delta['transitive_tokens']:+d} tokens"
+            )
+    # In differential mode only newly introduced errors fail: a defect the
+    # change inherited is reported, not blamed on it.
+    return GATE_FAILED if diff["introduced_errors"] else OK
+
+
 def _cmd_rules(args) -> int:
     """Print the rule catalog.
 
@@ -585,13 +644,15 @@ def _cmd_rules(args) -> int:
 
 
 def _cmd_graph(args) -> int:
-    from aiharness.repograph import analyze_repository
+    from aiharness.repograph import analyze_repository, compare_repositories
 
     config_path = args.config or os.path.join(args.repo, ".aiharness.json")
     cfg = load_config(config_path)
     report = analyze_repository(
         args.repo, cfg.resource_globs, max_depth=args.max_depth
     )
+    if args.base:
+        return _graph_against_base(args, cfg, report, compare_repositories)
     if args.json:
         _print_json(envelope("graph", report.as_dict()))
     else:
@@ -689,6 +750,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_graph.add_argument("--repo", default=".", help="repository root")
     p_graph.add_argument("--config", help="path to .aiharness.json")
     p_graph.add_argument("--max-depth", type=int, default=3)
+    p_graph.add_argument(
+        "--base",
+        help=(
+            "compare against a git ref instead of reporting absolute state; "
+            "only findings this change introduced fail the gate"
+        ),
+    )
     p_graph.add_argument("--json", action="store_true", help="emit JSON")
     p_graph.set_defaults(func=_cmd_graph)
 

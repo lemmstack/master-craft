@@ -147,6 +147,75 @@ def _reachable(adjacency: Dict[str, Set[str]], start: str) -> Set[str]:
     return out
 
 
+def _finding_identity(finding: Finding) -> Tuple[str, str, str]:
+    return (finding.rule_id, finding.path or "", finding.message)
+
+
+def compare_repositories(
+    baseline: RepoGraphReport, candidate: RepoGraphReport
+) -> dict:
+    """Differential view of two repository-graph reports.
+
+    Repository analysis is otherwise absolute: it reports the current
+    state of the reference tree, so a cycle or an inflated eager token
+    footprint that a change *introduced* is indistinguishable from one it
+    inherited. On a repository adopting the harness, that difference is
+    the whole question — every pre-existing finding would otherwise block
+    every unrelated change.
+    """
+    baseline_ids = {_finding_identity(f) for f in baseline.findings}
+    candidate_ids = {_finding_identity(f) for f in candidate.findings}
+    introduced = [
+        finding
+        for finding in candidate.findings
+        if _finding_identity(finding) not in baseline_ids
+    ]
+    resolved = [
+        finding
+        for finding in baseline.findings
+        if _finding_identity(finding) not in candidate_ids
+    ]
+    introduced_errors = [f for f in introduced if f.severity == "error"]
+
+    footprint_deltas = {}
+    for source, candidate_footprint in sorted(candidate.token_footprint.items()):
+        baseline_footprint = baseline.token_footprint.get(source)
+        if baseline_footprint is None:
+            continue
+        eager = (
+            candidate_footprint["eager_tokens"] - baseline_footprint["eager_tokens"]
+        )
+        transitive = (
+            candidate_footprint["transitive_tokens"]
+            - baseline_footprint["transitive_tokens"]
+        )
+        if eager or transitive:
+            footprint_deltas[source] = {
+                "eager_tokens": eager,
+                "transitive_tokens": transitive,
+                "estimator": "chars_div_4_approximation",
+            }
+
+    if introduced_errors:
+        direction = "degraded"
+    elif introduced:
+        direction = "degraded" if not resolved else "mixed"
+    elif resolved:
+        direction = "improved"
+    else:
+        direction = "neutral"
+
+    return {
+        "direction": direction,
+        "introduced": [f.as_dict() for f in sort_findings(introduced)],
+        "resolved": [f.as_dict() for f in sort_findings(resolved)],
+        "introduced_errors": [f.rule_id for f in sort_findings(introduced_errors)],
+        "token_footprint_deltas": footprint_deltas,
+        "baseline": baseline.as_dict(),
+        "candidate": candidate.as_dict(),
+    }
+
+
 def analyze_repository(
     root_dir: str,
     resource_globs: List[str],

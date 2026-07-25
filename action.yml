@@ -1,0 +1,127 @@
+name: "aiharness"
+description: >-
+  Gate changed AI resources (prompts, agents, skills, rules, MCP configs)
+  against their base revision, and emit SARIF, Code Quality, and JUnit
+  reports.
+author: "aiharness"
+
+branding:
+  icon: "check-circle"
+  color: "purple"
+
+inputs:
+  base:
+    description: >-
+      Git ref to compare against. Defaults to the pull request's base
+      branch, or the default branch on a push.
+    required: false
+    default: ""
+  repo:
+    description: "Repository root to analyze."
+    required: false
+    default: "."
+  config:
+    description: "Path to .aiharness.json."
+    required: false
+    default: ""
+  fail-on:
+    description: "Override the policy verdict gate: degraded, mixed, or never."
+    required: false
+    default: ""
+  python-version:
+    description: "Python version used to run the harness."
+    required: false
+    default: "3.11"
+  reports-dir:
+    description: "Directory the report artifacts are written to."
+    required: false
+    default: "aiharness-reports"
+  graph:
+    description: >-
+      Run differential repository-graph analysis against the base ref, so
+      only findings this change introduces fail.
+    required: false
+    default: "true"
+
+outputs:
+  passed:
+    description: "'true' when every changed resource passed its gate."
+    value: ${{ steps.run.outputs.passed }}
+  sarif:
+    description: "Path to the SARIF report."
+    value: ${{ steps.run.outputs.sarif }}
+  code-quality:
+    description: "Path to the Code Quality report."
+    value: ${{ steps.run.outputs.code-quality }}
+  junit:
+    description: "Path to the JUnit report."
+    value: ${{ steps.run.outputs.junit }}
+  json:
+    description: "Path to the full JSON result document."
+    value: ${{ steps.run.outputs.json }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install aiharness
+      shell: bash
+      run: pip install --disable-pip-version-check "${{ github.action_path }}"
+
+    - name: Resolve the base ref
+      id: base
+      shell: bash
+      run: |
+        set -euo pipefail
+        base="${{ inputs.base }}"
+        if [ -z "$base" ]; then
+          if [ -n "${GITHUB_BASE_REF:-}" ]; then
+            base="origin/${GITHUB_BASE_REF}"
+          else
+            base="origin/${{ github.event.repository.default_branch }}"
+          fi
+        fi
+        # The harness resolves the merge base itself, but it can only find
+        # one if the history is actually present. A shallow checkout is the
+        # usual reason a run reports no merge base.
+        git fetch --no-tags --prune origin "+refs/heads/*:refs/remotes/origin/*" || true
+        echo "ref=$base" >> "$GITHUB_OUTPUT"
+
+    - name: Evaluate changed AI resources
+      id: run
+      shell: bash
+      run: |
+        set -uo pipefail
+        reports="${{ inputs.reports-dir }}"
+        mkdir -p "$reports"
+        args=(ci --base "${{ steps.base.outputs.ref }}" --repo "${{ inputs.repo }}")
+        [ -n "${{ inputs.config }}" ] && args+=(--config "${{ inputs.config }}")
+        [ -n "${{ inputs.fail-on }}" ] && args+=(--fail-on "${{ inputs.fail-on }}")
+        args+=(--sarif "$reports/aiharness.sarif")
+        args+=(--code-quality "$reports/gl-code-quality-report.json")
+        args+=(--junit "$reports/aiharness-junit.xml")
+        aiharness "${args[@]}"
+        status=$?
+        # Re-run for the JSON document rather than teaching the CLI to
+        # write JSON and human output at once; analysis is cheap and the
+        # second run is a determinism check on the first.
+        aiharness "${args[@]}" --json > "$reports/aiharness.json" || true
+        {
+          echo "passed=$([ $status -eq 0 ] && echo true || echo false)"
+          echo "sarif=$reports/aiharness.sarif"
+          echo "code-quality=$reports/gl-code-quality-report.json"
+          echo "junit=$reports/aiharness-junit.xml"
+          echo "json=$reports/aiharness.json"
+        } >> "$GITHUB_OUTPUT"
+        exit $status
+
+    - name: Differential repository graph
+      if: ${{ inputs.graph == 'true' }}
+      shell: bash
+      run: |
+        aiharness graph --repo "${{ inputs.repo }}" \
+          --base "${{ steps.base.outputs.ref }}"

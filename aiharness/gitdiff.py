@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import shutil
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from typing import List, Optional, Tuple
 
 GIT_TIMEOUT_SECONDS = 60
@@ -99,6 +102,35 @@ def resolve_comparison_base(
     if base is None:
         return base_ref, False
     return base, True
+
+
+@contextmanager
+def temporary_worktree(repo_dir: str, revision: str):
+    """Check ``revision`` out into a throwaway worktree.
+
+    Repository-level analysis needs a whole tree on disk, not one file's
+    contents, so comparing a repository property between two revisions
+    means materializing the base revision somewhere. A detached worktree
+    does that without touching the working tree, the index, or the
+    checked-out branch, and is removed afterwards even when analysis
+    raises.
+    """
+    parent = tempfile.mkdtemp(prefix="aiharness-base-")
+    path = os.path.join(parent, "tree")
+    created = _run_git(repo_dir, "worktree", "add", "--detach", path, revision)
+    if created.returncode != 0:
+        shutil.rmtree(parent, ignore_errors=True)
+        raise GitError(
+            f"could not check out {revision!r} for comparison: "
+            f"{created.stderr.strip()}"
+        )
+    try:
+        yield path
+    finally:
+        _run_git(repo_dir, "worktree", "remove", "--force", path)
+        shutil.rmtree(parent, ignore_errors=True)
+        # Leave no bookkeeping behind if the removal above was partial.
+        _run_git(repo_dir, "worktree", "prune")
 
 
 def _matches(path: str, globs: List[str]) -> bool:
