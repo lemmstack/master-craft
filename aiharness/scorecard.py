@@ -8,6 +8,8 @@ from aiharness.detect import Resource
 from aiharness.metrics import MetricResult, run_analyzers, token_estimate, words_of
 
 MIN_CONTENT_WORDS = 10
+CATASTROPHIC_METRIC_THRESHOLD = 20.0
+CATASTROPHIC_TOTAL_CAP = 69.0
 
 
 def grade_for(total: float) -> str:
@@ -23,13 +25,8 @@ def grade_for(total: float) -> str:
 
 
 def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[dict]:
-    """Compute validity from original analyzer evidence before suppression.
-
-    Suppression can hide a heuristic from the weighted quality score, but it
-    cannot turn a critical defect into a valid resource.
-    """
     failures: List[dict] = []
-    by_id = {m.id: m for m in metrics}
+    by_id = {metric.id: metric for metric in metrics}
     body_words = len(words_of(resource.body))
     if body_words < MIN_CONTENT_WORDS:
         failures.append(
@@ -42,16 +39,17 @@ def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[
             }
         )
 
-    fm = by_id.get("structure.frontmatter")
-    if fm is not None and fm.weight > 0 and fm.score <= 20:
+    frontmatter = by_id.get("structure.frontmatter")
+    if frontmatter is not None and frontmatter.weight > 0 and frontmatter.score <= 20:
         failures.append(
             {
                 "id": "critical.frontmatter_invalid",
-                "message": "frontmatter is missing or fails to parse: " + "; ".join(fm.findings),
+                "message": "frontmatter is missing or fails to parse: "
+                + "; ".join(frontmatter.findings),
             }
         )
 
-    for metric_id, crit_id, label in (
+    for metric_id, critical_id, label in (
         ("robustness.placeholders", "critical.placeholders", "unresolved placeholder"),
         ("robustness.links", "critical.broken_links", "broken internal link"),
     ):
@@ -59,11 +57,12 @@ def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[
         if metric is not None and metric.findings:
             failures.append(
                 {
-                    "id": crit_id,
-                    "message": f"{len(metric.findings)} {label}(s): " + "; ".join(metric.findings),
+                    "id": critical_id,
+                    "message": f"{len(metric.findings)} {label}(s): "
+                    + "; ".join(metric.findings),
                 }
             )
-    failures.sort(key=lambda f: f["id"])
+    failures.sort(key=lambda failure: failure["id"])
     return failures
 
 
@@ -93,11 +92,11 @@ class Scorecard:
             "total": round(self.total, 4),
             "grade": self.grade,
             "valid": self.valid,
-            "critical_failures": [dict(f) for f in self.critical_failures],
-            "suppressions": [dict(s) for s in self.suppressions],
+            "critical_failures": [dict(failure) for failure in self.critical_failures],
+            "suppressions": [dict(suppression) for suppression in self.suppressions],
             "token_estimate": self.token_estimate,
             "word_count": self.word_count,
-            "metrics": [m.as_dict() for m in self.metrics],
+            "metrics": [metric.as_dict() for metric in self.metrics],
         }
 
 
@@ -105,7 +104,6 @@ def build_scorecard(resource: Resource, as_of: str | None = None) -> Scorecard:
     from aiharness.suppressions import active_rule_ids, parse_suppressions
 
     metrics = run_analyzers(resource)
-    # Capture validity before mutating display/weight semantics for suppression.
     critical_failures = _critical_failures(resource, metrics)
     suppressions = parse_suppressions(resource.raw, as_of=as_of)
     suppressed_ids = active_rule_ids(suppressions)
@@ -120,17 +118,22 @@ def build_scorecard(resource: Resource, as_of: str | None = None) -> Scorecard:
                         "original_weight": metric.weight,
                     }
                 )
-                # Exclude the metric from aggregation. Awarding 100 made every
-                # suppression an artificial quality improvement.
                 metric.weight = 0.0
 
-    applicable = [m for m in metrics if m.weight > 0]
-    weight_sum = sum(m.weight for m in applicable)
+    applicable = [metric for metric in metrics if metric.weight > 0]
+    weight_sum = sum(metric.weight for metric in applicable)
     total = (
-        sum(m.score * m.weight for m in applicable) / weight_sum
+        sum(metric.score * metric.weight for metric in applicable) / weight_sum
         if weight_sum
         else 100.0
     )
+    catastrophic = [
+        metric for metric in applicable
+        if metric.findings and metric.score < CATASTROPHIC_METRIC_THRESHOLD
+    ]
+    if catastrophic:
+        total = min(total, CATASTROPHIC_TOTAL_CAP)
+
     return Scorecard(
         path=resource.path,
         resource_type=resource.type.value,
@@ -139,5 +142,5 @@ def build_scorecard(resource: Resource, as_of: str | None = None) -> Scorecard:
         token_estimate=token_estimate(resource.raw),
         word_count=len(words_of(resource.raw)),
         critical_failures=critical_failures,
-        suppressions=[s.as_dict() for s in suppressions],
+        suppressions=[suppression.as_dict() for suppression in suppressions],
     )
