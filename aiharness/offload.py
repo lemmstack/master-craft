@@ -1,9 +1,4 @@
-"""Deterministic-offloading analysis.
-
-Script declaration validation and opportunity detection share the same
-operative-prose definition as the lint metrics. Examples and code samples do
-not become executable declarations.
-"""
+"""Deterministic-offloading analysis."""
 from __future__ import annotations
 
 import os
@@ -19,7 +14,7 @@ from aiharness.metrics import sentences_of
 from aiharness.textregions import operative_prose
 
 _SCRIPT_REF_RE = re.compile(
-    r"(?:\]\(|^|\s)((?:\./|scripts/|hooks/|bin/)?[\w./-]+\.(?:sh|bash|py))(?:\)|\s|$)",
+    r"(?:\]\(|`|^|\s)((?:\./|scripts/|hooks/|bin/)?[\w./-]+\.(?:sh|bash|py))(?:\)|`|\s|$)",
     re.MULTILINE,
 )
 _DETERMINISTIC_OPS = (
@@ -104,7 +99,11 @@ def _check_script_file(script: Path, rel: str, resource_path: str) -> List[Findi
 
 
 def script_references(resource: Resource) -> list[str]:
-    prose = operative_prose(resource.body, strip_examples=True)
+    prose = operative_prose(
+        resource.body,
+        strip_examples=True,
+        strip_inline_code=False,
+    )
     return sorted({
         match.strip() for match in _SCRIPT_REF_RE.findall(prose)
         if match.strip() and not match.strip().startswith(("http", "/"))
@@ -156,4 +155,6 @@ def detect_offload_opportunities(resource: Resource) -> List[Finding]:
 
 
 def analyze_offloading(resource: Resource) -> List[Finding]:
-    return sort_findings(validate_script_references(resource) + detect_offload_opportunities(resource))
+    return sort_findings(
+        validate_script_references(resource) + detect_offload_opportunities(resource)
+    )
