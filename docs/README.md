@@ -1,0 +1,56 @@
+# aiharness documentation
+
+[Project README](../README.md)
+
+The guides are split by task so a user does not need to load the implementation
+manual for a routine command.
+
+## Choose a path
+
+| You want to… | Start here | Then read |
+|---|---|---|
+| Evaluate one prompt, agent, or skill | [Getting started](getting-started.md) | [Analysis model](analysis-model.md) |
+| Gate changed resources in a pull request | [CI and reports](ci-and-reports.md) | [Configuration](configuration.md) |
+| Tune score floors or exact requirements | [Configuration](configuration.md) | [CLI reference](cli-reference.md) |
+| Validate references and progressive disclosure | [Repository analysis](repository-analysis.md) | [Analysis model](analysis-model.md) |
+| Compare recorded model behavior | [Behavioral evaluation](behavioral-evaluation.md) | [Validation and limitations](validation-and-limitations.md) |
+| Call the harness from an agent system | [Python integration](python-api.md) | [Provider support](providers.md) |
+| Add support for another AI tool | [Provider support](providers.md) | [Python integration](python-api.md) |
+| Interpret a surprising failure | [Troubleshooting](troubleshooting.md) | [CLI reference](cli-reference.md) |
+| Extend the evidence corpus | [Validation and limitations](validation-and-limitations.md) | [Benchmark corpus](../benchmarks/README.md) |
+
+## Mental model
+
+```mermaid
+flowchart LR
+    A["Resource text"] --> B["Authoritative facts"]
+    A --> C["Heuristic signals"]
+    B --> D["Policy gate"]
+    C --> D
+    E["Project expectations"] --> D
+    D --> F["Decision and artifacts"]
+```
+
+Three distinctions prevent most misinterpretations:
+
+| Distinction | Why it matters |
+|---|---|
+| Authoritative finding vs. heuristic metric | A malformed schema can fail validity; a lexical signal normally requests review |
+| Change direction vs. policy verdict | A revision can improve a resource and still fail its absolute floor |
+| Static analysis vs. behavioral replay | Readability evidence and recorded task performance answer different questions |
+
+## Reference pages
+
+| Area | Page |
+|---|---|
+| Installation and first run | [Getting started](getting-started.md) |
+| Analysis semantics | [Analysis model](analysis-model.md) |
+| Project configuration | [Configuration](configuration.md) |
+| Command-line interface | [CLI reference](cli-reference.md) |
+| Provider adapters | [Provider support](providers.md) |
+| Full-tree validation | [Repository analysis](repository-analysis.md) |
+| Recorded task evaluation | [Behavioral evaluation](behavioral-evaluation.md) |
+| Automation and artifacts | [CI and reports](ci-and-reports.md) |
+| Embedding and extension | [Python integration](python-api.md) |
+| Evidence boundaries | [Validation and limitations](validation-and-limitations.md) |
+| Failure diagnosis | [Troubleshooting](troubleshooting.md) |
