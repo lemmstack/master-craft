@@ -78,7 +78,6 @@ def _collect_block_scalar(lines: list[str], start: int, parent_indent: int, styl
             block.append(raw[cut:])
         idx += 1
     if style.startswith(">"):
-        # Preserve paragraph breaks but fold ordinary line breaks to spaces.
         paragraphs: list[str] = []
         current: list[str] = []
         for item in block:
@@ -106,7 +105,6 @@ def parse_frontmatter(text: str) -> dict:
     data: dict = {}
     lines = text.splitlines()
     pending_key: Optional[str] = None
-    pending_indent = 0
     lineno = 0
     while lineno < len(lines):
         raw = lines[lineno]
@@ -152,12 +150,10 @@ def parse_frontmatter(text: str) -> dict:
         if value == "":
             data[key] = ""
             pending_key = key
-            pending_indent = indent
             lineno += 1
             continue
 
         pending_key = None
-        pending_indent = 0
         if value.startswith("[") and value.endswith("]"):
             data[key] = _parse_inline_list(value)
         else:
