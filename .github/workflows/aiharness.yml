@@ -1,0 +1,56 @@
+name: aiharness
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  tests:
+    name: Test suite (coverage >= 90%)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Run tests with coverage gate
+        run: python -m pytest
+
+  determinism-proof:
+    name: Determinism proof
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -e .
+      - name: Prove identical results across 10 runs and varying hash seeds
+        run: |
+          for seed in 0 1 42; do
+            PYTHONHASHSEED=$seed aiharness prove examples/agents/code-reviewer.md --runs 10 --json \
+              | python -c "import json,sys; d=json.load(sys.stdin); print(d['hashes'][0]); assert d['deterministic']"
+          done | sort -u | tee proof.txt
+          test "$(wc -l < proof.txt)" = "1" && echo "Cross-seed hashes identical."
+
+  resource-gate:
+    name: AI resource quality gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -e .
+      - name: Evaluate changed AI resources against base branch
+        run: |
+          git fetch origin "${{ github.base_ref }}"
+          aiharness ci --base "origin/${{ github.base_ref }}"

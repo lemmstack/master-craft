@@ -1,0 +1,261 @@
+"""aiharness command-line interface.
+
+Subcommands:
+
+- ``analyze``  — review one resource (initial creation)
+- ``compare``  — verdict for a change (baseline file or git ref)
+- ``check``    — run declared expectation checks only
+- ``prove``    — empirically prove analysis determinism
+- ``ci``       — evaluate every changed resource vs a git base ref
+
+Exit codes: 0 success, 1 quality gate failed (degraded verdict, failed
+checks, or non-determinism), 2 usage/environment error.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from aiharness import __version__
+from aiharness.determinism import content_hash, prove_determinism
+from aiharness.expectations import load_config, spec_for_path
+from aiharness.gitdiff import changed_files, git_show
+from aiharness.orchestrator import evaluate_change, review_resource, run_expectations
+
+OK, GATE_FAILED, USAGE_ERROR = 0, 1, 2
+
+
+def _print_json(payload: dict) -> None:
+    print(json.dumps(payload, indent=2, sort_keys=True))
+
+
+def _spec_for(config_path: Optional[str], lookup_path: str) -> Optional[dict]:
+    cfg = load_config(config_path or ".aiharness.json")
+    return spec_for_path(cfg, lookup_path)
+
+
+def _cmd_analyze(args) -> int:
+    lookup = args.resource_name or args.path
+    spec = _spec_for(args.config, lookup)
+    result = review_resource(
+        path=args.path, resource_type=args.type, spec=spec
+    )
+    if args.json:
+        _print_json(result)
+    else:
+        print(result["report_markdown"], end="")
+    return OK if result["checks_passed"] else GATE_FAILED
+
+
+def _cmd_compare(args) -> int:
+    if not args.baseline and not args.git_base:
+        print("error: provide --baseline PATH or --git-base REF", file=sys.stderr)
+        return USAGE_ERROR
+    lookup = args.resource_name or args.path
+    if args.baseline:
+        baseline_text = Path(args.baseline).read_text(encoding="utf-8")
+    else:
+        rel = os.path.relpath(os.path.abspath(args.path), os.path.abspath(args.repo))
+        baseline_text = git_show(args.repo, args.git_base, rel)
+        if baseline_text is None:
+            print(
+                f"error: {rel!r} not found at ref {args.git_base!r}", file=sys.stderr
+            )
+            return USAGE_ERROR
+    spec = _spec_for(args.config, lookup)
+    result = evaluate_change(
+        baseline_text=baseline_text,
+        candidate_path=args.path,
+        name=lookup,
+        resource_type=args.type,
+        spec=spec,
+    )
+    if args.json:
+        _print_json(result)
+    else:
+        print(result["report_markdown"], end="")
+    failing = {"degraded"}
+    if args.fail_on == "mixed":
+        failing.add("mixed")
+    return GATE_FAILED if result["verdict"] in failing else OK
+
+
+def _cmd_check(args) -> int:
+    lookup = args.resource_name or args.path
+    spec = _spec_for(args.config, lookup)
+    if spec is None:
+        print(f"No expectations declared for {lookup}")
+        return OK
+    result = run_expectations(path=args.path, resource_type=args.type, spec=spec)
+    for check in result["checks"]:
+        status = "PASS" if check["passed"] else "FAIL"
+        print(f"[{status}] {check['id']} — {check['message']}")
+    return OK if result["passed"] else GATE_FAILED
+
+
+def _cmd_prove(args) -> int:
+    proof = prove_determinism(
+        lambda: review_resource(path=args.path, resource_type=args.type),
+        runs=args.runs,
+    )
+    if args.json:
+        _print_json(proof.as_dict())
+    else:
+        status = "DETERMINISTIC" if proof.deterministic else "NON-DETERMINISTIC"
+        print(f"{status}: {proof.runs} runs of the full analysis pipeline")
+        for i, h in enumerate(proof.hashes, 1):
+            print(f"  run {i}: sha256 {h}")
+    return OK if proof.deterministic else GATE_FAILED
+
+
+def _github_annotations_enabled() -> bool:
+    return os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+
+
+def _append_step_summary(lines: List[str]) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+
+def _cmd_ci(args) -> int:
+    config_path = args.config or os.path.join(args.repo, ".aiharness.json")
+    cfg = load_config(config_path)
+    try:
+        changed = changed_files(args.repo, args.base, cfg.resource_globs)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+    if not changed:
+        print(f"No changed AI resources vs {args.base}.")
+        return OK
+
+    annotations = _github_annotations_enabled()
+    summary = [f"## aiharness — {len(changed)} changed resource(s) vs `{args.base}`", ""]
+    failed = False
+    for rel in changed:
+        abs_path = os.path.join(args.repo, rel)
+        spec = spec_for_path(cfg, rel)
+        baseline_text = git_show(args.repo, args.base, rel)
+        if baseline_text is None:
+            result = review_resource(path=abs_path, spec=spec)
+            card = result["scorecard"]
+            line = (
+                f"{rel}: NEW RESOURCE — score {card['total']:.1f} "
+                f"(grade {card['grade']})"
+            )
+            ok = result["checks_passed"]
+            if not ok:
+                line += " — expectation checks FAILED"
+                failed = True
+            print(line)
+            summary.append(f"- {line}")
+            if annotations:
+                kind = "notice" if ok else "error"
+                print(f"::{kind} file={rel}::{line}")
+            continue
+        result = evaluate_change(
+            baseline_text=baseline_text,
+            candidate_path=abs_path,
+            name=rel,
+            spec=spec,
+            neutral_band=cfg.neutral_band,
+        )
+        verdict = result["verdict"]
+        line = f"{rel}: {verdict.upper()} (total delta {result['total_delta']:+.1f})"
+        if result["gate"]:
+            line += f" [gate: {result['gate']}]"
+        print(line)
+        summary.append(f"- {line}")
+        is_failure = verdict == "degraded" or (
+            verdict == "mixed" and args.fail_on == "mixed"
+        )
+        if is_failure:
+            failed = True
+        if annotations:
+            kind = "error" if is_failure else "notice"
+            print(f"::{kind} file={rel}::{line}")
+    _append_step_summary(summary)
+    return GATE_FAILED if failed else OK
+
+
+def _add_common(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--type", choices=["agent", "skill", "prompt", "reference"])
+    parser.add_argument("--config", help="path to .aiharness.json")
+    parser.add_argument(
+        "--resource-name",
+        help="logical path used for type detection and expectation lookup",
+    )
+    parser.add_argument("--json", action="store_true", help="emit JSON")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="aiharness",
+        description="Deterministic testing harness for AI resources.",
+    )
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="command")
+
+    p_analyze = sub.add_parser("analyze", help="review a single resource")
+    p_analyze.add_argument("path")
+    _add_common(p_analyze)
+    p_analyze.set_defaults(func=_cmd_analyze)
+
+    p_compare = sub.add_parser("compare", help="evaluate a change to a resource")
+    p_compare.add_argument("path", help="candidate (new) version")
+    p_compare.add_argument("--baseline", help="baseline file to compare against")
+    p_compare.add_argument("--git-base", help="git ref providing the baseline")
+    p_compare.add_argument("--repo", default=".", help="repository root")
+    p_compare.add_argument(
+        "--fail-on", choices=["degraded", "mixed"], default="degraded"
+    )
+    _add_common(p_compare)
+    p_compare.set_defaults(func=_cmd_compare)
+
+    p_check = sub.add_parser("check", help="run declared expectation checks")
+    p_check.add_argument("path")
+    _add_common(p_check)
+    p_check.set_defaults(func=_cmd_check)
+
+    p_prove = sub.add_parser("prove", help="prove analysis determinism")
+    p_prove.add_argument("path")
+    p_prove.add_argument("--runs", type=int, default=5)
+    _add_common(p_prove)
+    p_prove.set_defaults(func=_cmd_prove)
+
+    p_ci = sub.add_parser("ci", help="evaluate all changed resources vs a base ref")
+    p_ci.add_argument("--base", default="origin/main", help="git base ref")
+    p_ci.add_argument("--repo", default=".", help="repository root")
+    p_ci.add_argument("--config", help="path to .aiharness.json")
+    p_ci.add_argument(
+        "--fail-on", choices=["degraded", "mixed"], default="degraded"
+    )
+    p_ci.set_defaults(func=_cmd_ci)
+
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_usage(sys.stderr)
+        return USAGE_ERROR
+    try:
+        return args.func(args)
+    except FileNotFoundError as exc:
+        print(f"error: file not found: {exc.filename or exc}", file=sys.stderr)
+        return USAGE_ERROR
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

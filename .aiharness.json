@@ -1,0 +1,28 @@
+{
+  "resource_globs": [
+    "examples/agents/**/*.md",
+    "examples/prompts/**/*.md",
+    "examples/skills/**/SKILL.md",
+    "examples/references/**/*.md"
+  ],
+  "neutral_band": 1.0,
+  "resources": {
+    "examples/prompts/summarize.md": {
+      "type": "prompt",
+      "must_contain": ["three bullet points"],
+      "must_not_contain": ["lorem ipsum"],
+      "max_tokens": 2000,
+      "min_score": 70
+    },
+    "examples/agents/*.md": {
+      "type": "agent",
+      "required_sections": ["Rules"],
+      "min_score": 70
+    },
+    "examples/skills/**/SKILL.md": {
+      "type": "skill",
+      "required_sections": ["Steps"],
+      "min_score": 70
+    }
+  }
+}
