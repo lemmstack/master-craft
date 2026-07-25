@@ -148,3 +148,4 @@ class TestReportVerdictConsistency:
         result = review_resource(text=CLEAN + "TODO: x.\n", name="prompts/p.md")
         assert result["scorecard"]["valid"] is False
         assert "INVALID" in result["report_markdown"]
+

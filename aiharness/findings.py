@@ -73,3 +73,4 @@ def sort_findings(findings: List[Finding]) -> List[Finding]:
         findings,
         key=lambda f: (rank[f.severity], f.rule_id, f.line or 0, f.message),
     )
+

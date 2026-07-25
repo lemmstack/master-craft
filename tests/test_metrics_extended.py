@@ -10,10 +10,10 @@ class TestFrontmatterFieldValidation:
             "---\nname: x\ndescription: A long enough description for routing.\n"
             "colour: blue\n---\nbody content with enough words for analysis.\n"
         )
-        resource = resource_from_text("agents/a.md", document)
+        resource = resource_from_text(".claude/agents/a.md", document)
         assert analyze_frontmatter(resource).score == 100.0
-        adapter, kind = get_adapter("agents/a.md", document)
-        findings = adapter.validate("agents/a.md", document, kind)
+        adapter, kind = get_adapter(".claude/agents/a.md", document)
+        findings = adapter.validate(".claude/agents/a.md", document, kind)
         unknown = [finding for finding in findings if finding.rule_id.endswith("unknown-field")]
         assert unknown
         assert all(finding.severity == "warning" for finding in unknown)

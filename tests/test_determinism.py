@@ -59,3 +59,4 @@ class TestProveDeterminism:
     def test_minimum_runs_enforced(self):
         proof = prove_determinism(lambda: {"v": 1}, runs=1)
         assert proof.runs == 2  # clamped to at least 2
+

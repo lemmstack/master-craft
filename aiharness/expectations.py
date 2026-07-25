@@ -27,18 +27,56 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+import regex as safe_regex
+
 from aiharness.detect import Resource
+from aiharness.jsonutil import DuplicateKeyError, loads_strict
 
 DEFAULT_RESOURCE_GLOBS = [
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "CLAUDE.md",
+    "**/AGENTS.md",
+    "**/AGENTS.override.md",
+    "**/CLAUDE.md",
+    ".agents/skills/**/SKILL.md",
+    "**/.agents/skills/**/SKILL.md",
+    ".claude/skills/**/SKILL.md",
+    "**/.claude/skills/**/SKILL.md",
+    ".claude/agents/**/*.md",
+    ".claude/agents/*.md",
+    "**/.claude/agents/**/*.md",
+    "**/.claude/agents/*.md",
+    ".claude/commands/**/*.md",
+    ".claude/commands/*.md",
+    "**/.claude/commands/**/*.md",
+    "**/.claude/commands/*.md",
+    ".claude/rules/**/*.md",
+    ".claude/rules/*.md",
+    "**/.claude/rules/**/*.md",
+    "**/.claude/rules/*.md",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    "**/.claude/settings.json",
+    "**/.claude/settings.local.json",
+    "agents/*.md",
     "agents/**/*.md",
+    "**/agents/*.md",
+    "**/agents/**/*.md",
     "prompts/**",
+    "**/prompts/**",
     "skills/**/SKILL.md",
+    "**/skills/**/SKILL.md",
+    "references/*.md",
     "references/**/*.md",
+    "**/references/*.md",
+    "**/references/**/*.md",
 ]
 
 KNOWN_SPEC_KEYS = frozenset(
@@ -65,6 +103,7 @@ KNOWN_CONFIG_KEYS = frozenset(
 )
 KNOWN_POLICY_KEYS = frozenset({"min_score", "fail_on", "require_valid"})
 MAX_REGEX_LENGTH = 500
+REGEX_TIMEOUT_SECONDS = 0.05
 
 # Named policy profiles: different resource classes deserve different
 # gates. "advisory" reports without ever failing; "strict" also fails on
@@ -79,12 +118,70 @@ BUILTIN_POLICIES = {
 def validate_spec(spec: dict, context: str = "spec") -> None:
     """Reject unknown expectation keys — a silently ignored typo in a
     hard gate is a security hole, not a convenience."""
+    if not isinstance(spec, dict):
+        raise ValueError(f"{context}: expectation must be an object")
     unknown = sorted(set(spec) - KNOWN_SPEC_KEYS)
     if unknown:
         raise ValueError(
             f"{context}: unknown expectation key(s) {unknown}; "
             f"known keys: {sorted(KNOWN_SPEC_KEYS)}"
         )
+    list_fields = (
+        "must_contain",
+        "must_not_contain",
+        "must_match",
+        "must_not_match",
+        "required_sections",
+    )
+    for field_name in list_fields:
+        value = spec.get(field_name)
+        if value is not None and (
+            not isinstance(value, list)
+            or not all(isinstance(item, str) for item in value)
+        ):
+            raise ValueError(
+                f"{context}: {field_name} must be a list of strings"
+            )
+    if "type" in spec and spec["type"] not in {
+        "agent",
+        "skill",
+        "prompt",
+        "reference",
+        "config",
+    }:
+        raise ValueError(
+            f"{context}: type must be agent, skill, prompt, reference, or config"
+        )
+    if "policy" in spec and (
+        not isinstance(spec["policy"], str) or not spec["policy"]
+    ):
+        raise ValueError(f"{context}: policy must be a non-empty string")
+    if "max_tokens" in spec and (
+        isinstance(spec["max_tokens"], bool)
+        or not isinstance(spec["max_tokens"], int)
+        or spec["max_tokens"] < 1
+    ):
+        raise ValueError(f"{context}: max_tokens must be a positive integer")
+    if "min_score" in spec:
+        _validate_score(spec["min_score"], f"{context}: min_score")
+
+
+def _validate_score(value, context: str) -> None:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+        or not 0 <= float(value) <= 100
+    ):
+        raise ValueError(f"{context} must be a finite number from 0 through 100")
+
+
+def _validate_string_mapping(value, context: str) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError(f"{context} must be an object")
+    if not all(isinstance(key, str) and key for key in value):
+        raise ValueError(f"{context} keys must be non-empty strings")
+    return value
 
 
 @dataclass
@@ -113,18 +210,48 @@ def load_config(path: str) -> HarnessConfig:
     if not p.exists():
         return HarnessConfig()
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = loads_strict(p.read_text(encoding="utf-8"))
+    except DuplicateKeyError as exc:
+        raise ValueError(f"invalid JSON in {path}: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"invalid JSON in {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: config root must be an object")
     unknown = sorted(set(data) - KNOWN_CONFIG_KEYS)
     if unknown:
         raise ValueError(
             f"{path}: unknown config key(s) {unknown}; "
             f"known keys: {sorted(KNOWN_CONFIG_KEYS)}"
         )
-    for pattern, spec in data.get("resources", {}).items():
+    resource_globs = data.get("resource_globs", DEFAULT_RESOURCE_GLOBS)
+    if (
+        not isinstance(resource_globs, list)
+        or not all(isinstance(item, str) and item for item in resource_globs)
+    ):
+        raise ValueError(f"{path}: resource_globs must be a list of non-empty strings")
+    resources = _validate_string_mapping(
+        data.get("resources", {}), f"{path}: resources"
+    )
+    policies = _validate_string_mapping(
+        data.get("policies", {}), f"{path}: policies"
+    )
+    neutral_band = data.get("neutral_band", 1.0)
+    if (
+        isinstance(neutral_band, bool)
+        or not isinstance(neutral_band, (int, float))
+        or not math.isfinite(float(neutral_band))
+        or neutral_band < 0
+    ):
+        raise ValueError(f"{path}: neutral_band must be a finite non-negative number")
+    _validate_score(
+        data.get("new_resource_min_score", 70.0),
+        f"{path}: new_resource_min_score",
+    )
+    for pattern, spec in resources.items():
         validate_spec(spec, context=f"{path}: resources[{pattern!r}]")
-    for policy_name, policy in data.get("policies", {}).items():
+    for policy_name, policy in policies.items():
+        if not isinstance(policy, dict):
+            raise ValueError(f"{path}: policies[{policy_name!r}] must be an object")
         unknown_policy = sorted(set(policy) - KNOWN_POLICY_KEYS)
         if unknown_policy:
             raise ValueError(
@@ -136,8 +263,19 @@ def load_config(path: str) -> HarnessConfig:
                 f"{path}: policies[{policy_name!r}]: fail_on must be "
                 "'degraded', 'mixed', or 'never'"
             )
-    known_policies = set(BUILTIN_POLICIES) | set(data.get("policies", {}))
-    for pattern, spec in data.get("resources", {}).items():
+        if "min_score" in policy:
+            _validate_score(
+                policy["min_score"],
+                f"{path}: policies[{policy_name!r}].min_score",
+            )
+        if "require_valid" in policy and not isinstance(
+            policy["require_valid"], bool
+        ):
+            raise ValueError(
+                f"{path}: policies[{policy_name!r}].require_valid must be a boolean"
+            )
+    known_policies = set(BUILTIN_POLICIES) | set(policies)
+    for pattern, spec in resources.items():
         policy_ref = spec.get("policy")
         if policy_ref is not None and policy_ref not in known_policies:
             raise ValueError(
@@ -146,15 +284,15 @@ def load_config(path: str) -> HarnessConfig:
             )
     cfg = HarnessConfig()
     if "resource_globs" in data:
-        cfg.resource_globs = list(data["resource_globs"])
+        cfg.resource_globs = list(resource_globs)
     if "resources" in data:
-        cfg.resources = dict(data["resources"])
+        cfg.resources = dict(resources)
     if "neutral_band" in data:
         cfg.neutral_band = float(data["neutral_band"])
     if "new_resource_min_score" in data:
         cfg.new_resource_min_score = float(data["new_resource_min_score"])
     if "policies" in data:
-        cfg.policies = dict(data["policies"])
+        cfg.policies = dict(policies)
     return cfg
 
 
@@ -233,8 +371,25 @@ def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
                 )
                 continue
             try:
-                matched = re.search(pattern, text) is not None
-            except re.error as exc:
+                matched = (
+                    safe_regex.search(
+                        pattern, text, timeout=REGEX_TIMEOUT_SECONDS
+                    )
+                    is not None
+                )
+            except TimeoutError:
+                results.append(
+                    CheckResult(
+                        id=f"{key}[{i}]",
+                        passed=False,
+                        message=(
+                            f"regex {pattern!r} exceeded the "
+                            f"{REGEX_TIMEOUT_SECONDS:g}-second safety limit"
+                        ),
+                    )
+                )
+                continue
+            except safe_regex.error as exc:
                 results.append(
                     CheckResult(
                         id=f"{key}[{i}]",

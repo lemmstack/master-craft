@@ -8,3 +8,4 @@ allowed-tools: [Read, Bash]
 Run [the validation script](scripts/validate.py) to parse the manifest, sort entries, and verify checksums.
 
 Load [rollback guidance](references/rollback.md) only after validation fails or a rollback is explicitly requested.
+

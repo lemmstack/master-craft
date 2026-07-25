@@ -63,7 +63,13 @@ class TestChecks:
 
     def test_min_score_uses_scorecard(self):
         ok = run({"min_score": 10})
-        bad = run({"min_score": 101})
+        bad = run(
+            {"min_score": 100},
+            text=(
+                "You might possibly handle the relevant material as appropriate "
+                "and report useful details when needed.\n"
+            ),
+        )
         assert ok[0].passed
         assert not bad[0].passed
 
@@ -104,6 +110,14 @@ class TestConfig:
         import pytest
 
         with pytest.raises(ValueError):
+            load_config(str(p))
+
+    def test_load_config_rejects_non_object_root(self, tmp_path):
+        p = tmp_path / ".aiharness.json"
+        p.write_text("[]")
+        import pytest
+
+        with pytest.raises(ValueError, match="root must be an object"):
             load_config(str(p))
 
     def test_spec_for_path_exact_and_glob(self, tmp_path):

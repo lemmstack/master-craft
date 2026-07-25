@@ -12,6 +12,11 @@ _EXAMPLE_HEADING_RE = re.compile(
     r"^(#{1,6})\s+.*\b(example|examples|template|templates|sample|samples)\b.*$",
     re.IGNORECASE,
 )
+_EXAMPLE_LABEL_RE = re.compile(
+    r"^\s*(?:example|example only|sample|template)\s*:?\s*$",
+    re.IGNORECASE,
+)
+_FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,50 @@ def operative_prose(
             for line in prose.splitlines()
         )
     return prose
+
+
+def declaration_text(text: str) -> str:
+    """Return regions that can declare executable resources.
+
+    Unlike semantic prose analysis, declaration analysis retains fenced
+    workflow commands because skills commonly invoke scripts from fenced bash
+    blocks.  Explicit example/template sections and example-labelled fenced
+    blocks remain excluded.
+    """
+    text = _strip_example_sections(text)
+    text = _COMMENT_RE.sub(
+        lambda match: "\n" * match.group(0).count("\n"), text
+    )
+    out: list[str] = []
+    fence_marker: str | None = None
+    skip_fence = False
+    previous_content = ""
+    for line in text.splitlines(keepends=True):
+        fence = _FENCE_LINE_RE.match(line)
+        if fence:
+            marker = fence.group(1)
+            if fence_marker is None:
+                fence_marker = marker
+                skip_fence = bool(_EXAMPLE_LABEL_RE.fullmatch(previous_content))
+            elif marker == fence_marker:
+                fence_marker = None
+                skip_fence = False
+            out.append("\n" if line.endswith(("\n", "\r")) else "")
+            continue
+        if fence_marker is not None:
+            out.append(
+                ("\n" if line.endswith(("\n", "\r")) else "")
+                if skip_fence
+                else line
+            )
+            continue
+        if line.lstrip().startswith(">"):
+            out.append("\n" if line.endswith(("\n", "\r")) else "")
+            continue
+        out.append(line)
+        if line.strip():
+            previous_content = line.strip()
+    return "".join(out)
 
 
 def instruction_lines(text: str) -> list[str]:

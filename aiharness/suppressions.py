@@ -75,3 +75,4 @@ def parse_suppressions(text: str, as_of: Optional[str] = None) -> List[Suppressi
 
 def active_rule_ids(suppressions: List[Suppression]) -> set:
     return {s.rule_id for s in suppressions if s.applied}
+

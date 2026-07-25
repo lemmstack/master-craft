@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from aiharness.gitdiff import changed_files, git_show
+from aiharness.expectations import DEFAULT_RESOURCE_GLOBS
 
 
 def git(repo, *args):
@@ -64,3 +65,18 @@ class TestChangedFiles:
     def test_bad_ref_raises(self, repo):
         with pytest.raises(RuntimeError):
             changed_files(str(repo), "definitely-not-a-ref", ["prompts/**"])
+
+    def test_default_globs_discover_current_instruction_locations(self, repo):
+        paths = [
+            repo / "AGENTS.md",
+            repo / ".agents" / "skills" / "audit" / "SKILL.md",
+            repo / ".claude" / "agents" / "reviewer.md",
+            repo / ".claude" / "commands" / "audit.md",
+            repo / ".claude" / "settings.json",
+            repo / "packages" / "api" / "CLAUDE.md",
+        ]
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed\n")
+        changed = changed_files(str(repo), "main", DEFAULT_RESOURCE_GLOBS)
+        assert changed == sorted(str(path.relative_to(repo)) for path in paths)

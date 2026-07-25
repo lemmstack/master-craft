@@ -111,3 +111,4 @@ class TestFileEdgeCases:
         assert code == 1
         assert "not valid utf-8" in out.lower()
         assert "::error" in out
+

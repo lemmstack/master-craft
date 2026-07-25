@@ -25,15 +25,22 @@ BROKEN_AGENT = VALID_AGENT.replace("tools: [Read, Grep]", "tools: 42")
 
 class TestOrchestratorLayers:
     def test_review_reports_provider_and_findings(self):
-        result = review_resource(text=VALID_AGENT, name="agents/code-reviewer.md")
+        result = review_resource(
+            text=VALID_AGENT, name=".claude/agents/code-reviewer.md"
+        )
         assert result["provider"]["name"] == "claude-code"
         assert result["provider"]["kind"] == "agent"
         assert result["schema_errors"] == []
+        assert result["repository_errors"] == []
+        assert result["validation_errors"] == []
         assert result["passed"] is True
 
     def test_review_schema_error_fails_and_renders(self):
-        result = review_resource(text=BROKEN_AGENT, name="agents/code-reviewer.md")
+        result = review_resource(
+            text=BROKEN_AGENT, name=".claude/agents/code-reviewer.md"
+        )
         assert any("tools" in rule_id for rule_id in result["schema_errors"])
+        assert result["validation_errors"] == result["schema_errors"]
         assert result["passed"] is False
         assert "Structured Findings" in result["report_markdown"]
         assert "tools" in result["report_markdown"]
@@ -49,20 +56,22 @@ class TestOrchestratorLayers:
         result = evaluate_change(
             baseline_text=VALID_AGENT,
             candidate_text=BROKEN_AGENT,
-            name="agents/code-reviewer.md",
+            name=".claude/agents/code-reviewer.md",
         )
         assert result["verdict"] == "degraded"
         assert result["gate"] == "schema_failure"
         assert any("tools" in rule_id for rule_id in result["schema_regressions"])
         assert "DEGRADED" in result["report_markdown"]
 
-    def test_preexisting_schema_error_does_not_gate(self):
+    def test_preexisting_schema_error_still_fails_absolute_policy(self):
         result = evaluate_change(
             baseline_text=BROKEN_AGENT,
             candidate_text=BROKEN_AGENT + "\nReport the module name too.\n",
-            name="agents/code-reviewer.md",
+            name=".claude/agents/code-reviewer.md",
         )
         assert result["gate"] != "schema_failure"
+        assert result["gate"] == "policy_failure"
+        assert result["verdict"] == "degraded"
 
 
 class TestPolicies:

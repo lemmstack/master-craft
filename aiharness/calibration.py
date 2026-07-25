@@ -18,6 +18,21 @@ def apply_metric_calibration() -> None:
     }
 
     def contradiction(resource):
+        weight = {
+            metrics._A: 1.0,
+            metrics._S: 1.0,
+            metrics._P: 1.0,
+            metrics._R: 0.5,
+        }.get(resource.type, 0.0)
+        if weight == 0:
+            return metrics.MetricResult(
+                id="robustness.contradictions",
+                name="Contradictory rules",
+                score=100.0,
+                weight=0.0,
+                findings=[],
+                details={"applicable": False},
+            )
         always_rules: list[tuple[str, set[str]]] = []
         never_rules: list[tuple[str, set[str]]] = []
         for sentence in metrics.sentences_of(resource.body):
@@ -52,12 +67,7 @@ def apply_metric_calibration() -> None:
             id="robustness.contradictions",
             name="Contradictory rules",
             score=max(0.0, 100.0 - len(findings) * 50.0),
-            weight={
-                metrics._A: 1.0,
-                metrics._S: 1.0,
-                metrics._P: 1.0,
-                metrics._R: 0.5,
-            }.get(resource.type, 0.0),
+            weight=weight,
             findings=findings,
             details={"conflicts": len(findings), "matcher": "jaccard_0.5"},
         )
@@ -67,6 +77,21 @@ def apply_metric_calibration() -> None:
     contradiction.metric_name = "Contradictory rules"
 
     def redundancy(resource):
+        weight = {
+            metrics._A: 1.0,
+            metrics._S: 1.0,
+            metrics._P: 1.0,
+            metrics._R: 1.0,
+        }.get(resource.type, 0.0)
+        if weight == 0:
+            return metrics.MetricResult(
+                id="efficiency.redundancy",
+                name="Redundancy",
+                score=100.0,
+                weight=0.0,
+                findings=[],
+                details={"applicable": False},
+            )
         normalized: list[str] = []
         for line in instruction_lines(resource.body):
             words = [
@@ -92,12 +117,7 @@ def apply_metric_calibration() -> None:
             id="efficiency.redundancy",
             name="Redundancy",
             score=score,
-            weight={
-                metrics._A: 1.0,
-                metrics._S: 1.0,
-                metrics._P: 1.0,
-                metrics._R: 1.0,
-            }.get(resource.type, 0.0),
+            weight=weight,
             findings=findings,
             details={
                 "lines": len(normalized),

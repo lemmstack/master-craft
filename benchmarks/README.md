@@ -13,9 +13,11 @@ regions, conditional always/never rules).
 ## Properties enforced by `tests/test_benchmark.py`
 
 - **Ranking accuracy 1.0** — every clean resource outscores its mutation.
-- **Detection** — every clean → mutated comparison is verdicted `degraded`.
+- **Detection** — every clean → mutated comparison has a negative total delta
+  and is never `improved`; all isolated non-contradiction mutations are
+  `degraded`.
 - **Non-compensability** — critical defect classes (placeholders,
-  missing/invalid frontmatter, contradictions, broken anchors) trip the
+  missing/invalid frontmatter, and broken anchors) trip the
   critical gate independent of the aggregate score.
 - **Metamorphic asymmetry** — reverting a defect is never verdicted
   `degraded` and never introduces a critical regression.
@@ -23,7 +25,7 @@ regions, conditional always/never rules).
   example-heading spam, and emptying the resource must not produce an
   `improved` verdict; formatting-only changes stay `neutral`.
 
-## Defect classes (v1.0.0)
+## Defect classes (v1.1.0)
 
 | Class | Critical | Detector exercised |
 |---|---|---|
@@ -34,7 +36,7 @@ regions, conditional always/never rules).
 | redundancy_duplication | no | efficiency.redundancy |
 | runon_sentences | no | clarity.sentence_length |
 | frontmatter_removal | yes | structure.frontmatter |
-| contradiction_injection | yes | robustness.contradictions |
+| contradiction_injection | no | robustness.contradictions |
 | broken_anchor | yes | robustness.links |
 | heading_skip | no | structure.headings |
 

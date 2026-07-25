@@ -102,3 +102,4 @@ class TestSuppressionApplication:
             failure["id"] == "critical.placeholders"
             for failure in card.critical_failures
         )
+

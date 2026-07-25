@@ -68,6 +68,52 @@ class TestSpecValidation:
         with pytest.raises(ValueError, match="unknown config key"):
             load_config(str(p))
 
+    def test_duplicate_config_keys_are_rejected(self, tmp_path):
+        p = tmp_path / ".aiharness.json"
+        p.write_text('{"neutral_band": 1, "neutral_band": 5}')
+        with pytest.raises(ValueError, match="duplicate JSON key 'neutral_band'"):
+            load_config(str(p))
+
+    @pytest.mark.parametrize(
+        ("payload", "message"),
+        [
+            ({"resource_globs": "prompts/**"}, "resource_globs"),
+            ({"resources": []}, "resources"),
+            ({"resources": {"p.md": []}}, "expectation must be an object"),
+            (
+                {"resources": {"p.md": {"must_contain": "text"}}},
+                "list of strings",
+            ),
+            (
+                {"resources": {"p.md": {"max_tokens": True}}},
+                "positive integer",
+            ),
+            (
+                {"resources": {"p.md": {"min_score": 101}}},
+                "0 through 100",
+            ),
+            ({"neutral_band": -1}, "neutral_band"),
+            ({"new_resource_min_score": "70"}, "0 through 100"),
+            ({"policies": []}, "policies"),
+            ({"policies": {"x": []}}, "must be an object"),
+            (
+                {"policies": {"x": {"require_valid": "yes"}}},
+                "must be a boolean",
+            ),
+        ],
+    )
+    def test_malformed_config_types_fail_closed(self, tmp_path, payload, message):
+        import json
+
+        p = tmp_path / ".aiharness.json"
+        p.write_text(json.dumps(payload))
+        with pytest.raises(ValueError, match=message):
+            load_config(str(p))
+
+    def test_direct_invalid_spec_value_fails_closed(self):
+        with pytest.raises(ValueError, match="0 through 100"):
+            run({"min_score": 101})
+
 
 class TestRegexGuards:
     def test_oversized_pattern_fails_closed(self):
@@ -75,3 +121,11 @@ class TestRegexGuards:
         result = run({"must_match": [huge]})[0]
         assert not result.passed
         assert "too long" in result.message
+
+    def test_catastrophic_pattern_times_out(self):
+        result = run(
+            {"must_match": ["(a+)+$"]},
+            text="a" * 30_000 + "!",
+        )[0]
+        assert not result.passed
+        assert "safety limit" in result.message

@@ -83,6 +83,26 @@ class TestLinkIntegrity:
 
 
 class TestGraphProperties:
+    def test_referenced_script_syntax_is_repository_gated(self, tmp_path):
+        skill = tmp_path / "skills" / "release" / "SKILL.md"
+        script = skill.parent / "scripts" / "validate.py"
+        script.parent.mkdir(parents=True)
+        skill.write_text(
+            "---\n"
+            "name: release\n"
+            "description: Validate release inputs with the bundled checker.\n"
+            "---\n"
+            "Run `scripts/validate.py`, stop on failure, and report exact evidence.\n"
+        )
+        script.write_text("def broken(:\n")
+        report = analyze_repository(
+            str(tmp_path), ["skills/**/SKILL.md"]
+        )
+        assert any(
+            finding.rule_id == "offload.script.python-syntax"
+            for finding in report.errors
+        )
+
     def test_cycle_detected(self, repo):
         (repo / "prompts" / "a.md").write_text("See [b](./b.md).\n")
         (repo / "prompts" / "b.md").write_text("See [a](./a.md).\n")

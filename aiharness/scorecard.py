@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import List
 
-from aiharness.detect import Resource
+from aiharness.detect import Resource, ResourceType
 from aiharness.metrics import MetricResult, run_analyzers, token_estimate, words_of
 
 MIN_CONTENT_WORDS = 10
@@ -28,7 +28,7 @@ def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[
     failures: List[dict] = []
     by_id = {metric.id: metric for metric in metrics}
     body_words = len(words_of(resource.body))
-    if body_words < MIN_CONTENT_WORDS:
+    if resource.type is not ResourceType.CONFIG and body_words < MIN_CONTENT_WORDS:
         failures.append(
             {
                 "id": "critical.insufficient_content",

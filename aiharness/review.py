@@ -51,6 +51,7 @@ def render_review(
     checks: Optional[List[CheckResult]] = None,
     findings=None,
     provider: Optional[dict] = None,
+    policy: Optional[dict] = None,
 ) -> str:
     """Render the initial-creation analysis review as markdown."""
     validity = "valid" if card.valid else "INVALID"
@@ -69,6 +70,18 @@ def render_review(
         f"{card.word_count} words",
         "",
     ]
+    if policy:
+        policy_status = "PASS" if policy["passed"] else "FAIL"
+        lines.insert(
+            7,
+            f"**Policy:** {policy['name']} — {policy_status} "
+            f"(minimum {policy['min_score']:.1f}, "
+            f"require valid: {str(policy['require_valid']).lower()})  ",
+        )
+        if policy["failures"]:
+            lines += ["## Policy Failures (non-compensable)", ""]
+            lines.extend(f"- {failure}" for failure in policy["failures"])
+            lines.append("")
     if card.critical_failures:
         lines += ["## Critical Failures (non-compensable)", ""]
         for failure in card.critical_failures:
@@ -119,6 +132,7 @@ def render_comparison(
     checks: Optional[List[CheckResult]] = None,
     gate: Optional[str] = None,
     findings=None,
+    policy: Optional[dict] = None,
 ) -> str:
     """Render a baseline-vs-candidate comparison as markdown.
 
@@ -137,6 +151,13 @@ def render_comparison(
     ]
     if gate:
         lines.append(f"**Gate:** {gate} (non-compensable)")
+    if policy:
+        status = "PASS" if policy["passed"] else "FAIL"
+        lines.append(
+            f"**Policy:** {policy['name']} — {status} "
+            f"(minimum {policy['min_score']:.1f}, "
+            f"require valid: {str(policy['require_valid']).lower()})"
+        )
     lines += [
         "",
         "## Metric deltas",
@@ -156,6 +177,9 @@ def render_comparison(
         for crit_id in comp.critical_regressions:
             message = by_id.get(crit_id, {}).get("message", "")
             lines.append(f"- **{crit_id}**: {message}")
+    if policy and policy["failures"]:
+        lines += ["", "## Policy failures (non-compensable)", ""]
+        lines.extend(f"- {failure}" for failure in policy["failures"])
     if comp.regressions:
         lines += ["", "## Regressions", ""]
         for d in comp.regressions:

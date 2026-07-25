@@ -7,6 +7,19 @@ import pytest
 from aiharness.behavioral import TaskCase, run_behavioral_eval
 from aiharness.judge import CachedJudge, JudgeDecision
 
+PROVENANCE = {
+    "provider": "fixture",
+    "model": "scripted-model",
+    "settings": {"temperature": 0},
+    "evaluation_version": "1",
+}
+JUDGE_PROVENANCE = {
+    "provider": "fixture",
+    "model": "scripted-judge",
+    "settings": {"temperature": 0},
+    "judge_version": "1",
+}
+
 TASKS = [
     TaskCase(
         id="summarize",
@@ -38,7 +51,9 @@ class TestAssertionStage:
             ("old", TASKS[1].input): "red and blue",
             ("new", TASKS[1].input): "- red\n- blue",
         })
-        result = run_behavioral_eval("old", "new", TASKS, model)
+        result = run_behavioral_eval(
+            "old", "new", TASKS, model, provenance=PROVENANCE
+        )
         assert result["verdict"] == "candidate"
         assert result["wins"] == 2 and result["losses"] == 0
         assert all(t["decided_by"] == "assertions" for t in result["tasks"])
@@ -50,7 +65,9 @@ class TestAssertionStage:
             ("old", TASKS[1].input): "- red\n- blue",
             ("new", TASKS[1].input): "- green\n- blue",
         })
-        result = run_behavioral_eval("old", "new", TASKS, model)
+        result = run_behavioral_eval(
+            "old", "new", TASKS, model, provenance=PROVENANCE
+        )
         assert result["verdict"] == "tie"
         assert result["ties"] == 2
 
@@ -75,8 +92,14 @@ class TestJudgeStage:
                 return JudgeDecision("baseline", "longer")
             return JudgeDecision("tie", "equal")
 
-        judge = CachedJudge(prefers_longer, str(tmp_path / "cache.json"))
-        result = run_behavioral_eval("old", "new", TASKS, model, judge=judge)
+        judge = CachedJudge(
+            prefers_longer,
+            str(tmp_path / "cache.json"),
+            provenance=JUDGE_PROVENANCE,
+        )
+        result = run_behavioral_eval(
+            "old", "new", TASKS, model, judge=judge, provenance=PROVENANCE
+        )
         judged = [t for t in result["tasks"] if t["decided_by"] == "judge"]
         assert judged
         assert result["tasks"][0]["winner"] == "candidate"
@@ -93,10 +116,10 @@ class TestArtifactsAndProvenance:
         artifact = tmp_path / "artifacts" / "eval.json"
         result = run_behavioral_eval(
             "old", "new", TASKS, model,
-            provenance={"model": "scripted", "temperature": 0},
+            provenance=PROVENANCE,
             artifacts_path=str(artifact),
         )
-        assert result["provenance"]["model"] == "scripted"
+        assert result["provenance"]["model"] == "scripted-model"
         saved = json.loads(artifact.read_text())
         assert saved["result"]["verdict"] == result["verdict"]
         assert saved["baseline_instructions"] == "old"
@@ -114,7 +137,34 @@ class TestArtifactsAndProvenance:
             ("old", TASKS[1].input): "- red\n- blue",
             ("new", TASKS[1].input): "- red\n- blue",
         })
-        a = run_behavioral_eval("old", "new", TASKS, model)
-        b = run_behavioral_eval("old", "new", TASKS, model)
+        a = run_behavioral_eval(
+            "old", "new", TASKS, model, provenance=PROVENANCE
+        )
+        b = run_behavioral_eval(
+            "old", "new", TASKS, model, provenance=PROVENANCE
+        )
         assert a == b
         assert a["verdict"] == "baseline"
+
+    def test_missing_or_incomplete_provenance_rejected(self):
+        def model(instructions, task_input):
+            return "output"
+
+        with pytest.raises(ValueError, match="provenance is required"):
+            run_behavioral_eval("old", "new", TASKS, model)
+        with pytest.raises(ValueError, match="missing required"):
+            run_behavioral_eval(
+                "old", "new", TASKS, model, provenance={"model": "x"}
+            )
+        bad = dict(PROVENANCE)
+        bad["settings"] = []
+        with pytest.raises(ValueError, match="settings"):
+            run_behavioral_eval(
+                "old", "new", TASKS, model, provenance=bad
+            )
+        unserializable = dict(PROVENANCE)
+        unserializable["extra"] = object()
+        with pytest.raises(ValueError, match="JSON-serializable"):
+            run_behavioral_eval(
+                "old", "new", TASKS, model, provenance=unserializable
+            )

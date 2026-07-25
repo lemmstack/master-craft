@@ -51,3 +51,4 @@ def changed_files(repo_dir: str, base_ref: str, globs: List[str]) -> List[str]:
             if line:
                 candidates.add(line)
     return sorted(p for p in candidates if _matches(p, globs))
+

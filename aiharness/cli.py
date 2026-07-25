@@ -22,7 +22,7 @@ from typing import List, Optional
 
 from aiharness import __version__
 from aiharness.determinism import prove_determinism
-from aiharness.expectations import load_config, spec_for_path
+from aiharness.expectations import load_config, policy_for_path, spec_for_path
 from aiharness.gitdiff import changed_files, git_show
 from aiharness.orchestrator import evaluate_change, review_resource, run_expectations
 
@@ -33,16 +33,21 @@ def _print_json(payload: dict) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True))
 
 
-def _spec_for(config_path: Optional[str], lookup_path: str) -> Optional[dict]:
+def _spec_and_policy(config_path: Optional[str], lookup_path: str):
     cfg = load_config(config_path or ".aiharness.json")
-    return spec_for_path(cfg, lookup_path)
+    return spec_for_path(cfg, lookup_path), policy_for_path(cfg, lookup_path)
 
 
 def _cmd_analyze(args) -> int:
     lookup = args.resource_name or args.path
-    spec = _spec_for(args.config, lookup)
+    spec, policy = _spec_and_policy(args.config, lookup)
     result = review_resource(
-        path=args.path, resource_type=args.type, spec=spec
+        path=args.path,
+        resource_type=args.type,
+        spec=spec,
+        min_score=policy["min_score"],
+        require_valid=policy["require_valid"],
+        policy_name=policy["name"],
     )
     if args.json:
         _print_json(result)
@@ -66,27 +71,33 @@ def _cmd_compare(args) -> int:
                 f"error: {rel!r} not found at ref {args.git_base!r}", file=sys.stderr
             )
             return USAGE_ERROR
-    spec = _spec_for(args.config, lookup)
+    spec, policy = _spec_and_policy(args.config, lookup)
     result = evaluate_change(
         baseline_text=baseline_text,
         candidate_path=args.path,
         name=lookup,
         resource_type=args.type,
         spec=spec,
+        min_score=policy["min_score"],
+        require_valid=policy["require_valid"],
+        policy_name=policy["name"],
     )
     if args.json:
         _print_json(result)
     else:
         print(result["report_markdown"], end="")
-    failing = {"degraded"}
-    if args.fail_on == "mixed":
+    fail_on = args.fail_on or policy["fail_on"]
+    failing = set()
+    if fail_on != "never":
+        failing.add("degraded")
+    if fail_on == "mixed":
         failing.add("mixed")
     return GATE_FAILED if result["verdict"] in failing else OK
 
 
 def _cmd_check(args) -> int:
     lookup = args.resource_name or args.path
-    spec = _spec_for(args.config, lookup)
+    spec, _ = _spec_and_policy(args.config, lookup)
     if spec is None:
         print(f"No expectations declared for {lookup}")
         return OK
@@ -131,15 +142,21 @@ def _evaluate_new_resource(abs_path, rel, spec, cfg):
     from aiharness.expectations import policy_for_path
 
     policy = policy_for_path(cfg, rel)
-    result = review_resource(path=abs_path, spec=spec)
+    result = review_resource(
+        path=abs_path,
+        spec=spec,
+        min_score=policy["min_score"],
+        require_valid=policy["require_valid"],
+        policy_name=policy["name"],
+    )
     card = result["scorecard"]
     line = (
         f"{rel}: NEW RESOURCE — score {card['total']:.1f} (grade {card['grade']}, "
         f"policy {policy['name']})"
     )
     ok = True
-    if result["schema_errors"]:
-        line += " — schema errors: " + ", ".join(result["schema_errors"])
+    if result["validation_errors"] and policy["require_valid"]:
+        line += " — validation errors: " + ", ".join(result["validation_errors"])
         ok = False
     if not card["valid"] and policy["require_valid"]:
         ids = ", ".join(f["id"] for f in card["critical_failures"])
@@ -211,12 +228,16 @@ def _cmd_ci(args) -> int:
                 print(f"::error file={rel}::{line}")
             continue
         try:
+            policy = policy_for_path(cfg, rel)
             result = evaluate_change(
                 baseline_text=baseline_text,
                 candidate_path=abs_path,
                 name=rel,
                 spec=spec,
                 neutral_band=cfg.neutral_band,
+                min_score=policy["min_score"],
+                require_valid=policy["require_valid"],
+                policy_name=policy["name"],
             )
         except UnicodeDecodeError:
             line = f"{rel}: file is not valid UTF-8"
@@ -226,16 +247,13 @@ def _cmd_ci(args) -> int:
             if annotations:
                 print(f"::error file={rel}::{line}")
             continue
-        from aiharness.expectations import policy_for_path
-
-        policy = policy_for_path(cfg, rel)
         verdict = result["verdict"]
         line = f"{rel}: {verdict.upper()} (total delta {result['total_delta']:+.1f})"
         if result["gate"]:
             line += f" [gate: {result['gate']}]"
         print(line)
         summary.append(f"- {line}")
-        fail_on = policy["fail_on"] if policy["name"] != "default" else args.fail_on
+        fail_on = args.fail_on or policy["fail_on"]
         is_failure = (
             verdict == "degraded" and fail_on != "never"
         ) or (verdict == "mixed" and fail_on == "mixed")
@@ -277,7 +295,9 @@ def _cmd_graph(args) -> int:
 
 
 def _add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--type", choices=["agent", "skill", "prompt", "reference"])
+    parser.add_argument(
+        "--type", choices=["agent", "skill", "prompt", "reference", "config"]
+    )
     parser.add_argument("--config", help="path to .aiharness.json")
     parser.add_argument(
         "--resource-name",
@@ -305,7 +325,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_compare.add_argument("--git-base", help="git ref providing the baseline")
     p_compare.add_argument("--repo", default=".", help="repository root")
     p_compare.add_argument(
-        "--fail-on", choices=["degraded", "mixed"], default="degraded"
+        "--fail-on",
+        choices=["degraded", "mixed", "never"],
+        default=None,
+        help="override the selected policy's verdict gate",
     )
     _add_common(p_compare)
     p_compare.set_defaults(func=_cmd_compare)
@@ -335,7 +358,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_ci.add_argument("--repo", default=".", help="repository root")
     p_ci.add_argument("--config", help="path to .aiharness.json")
     p_ci.add_argument(
-        "--fail-on", choices=["degraded", "mixed"], default="degraded"
+        "--fail-on",
+        choices=["degraded", "mixed", "never"],
+        default=None,
+        help="override the selected policy's verdict gate",
     )
     p_ci.set_defaults(func=_cmd_ci)
 

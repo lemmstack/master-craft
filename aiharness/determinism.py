@@ -67,3 +67,4 @@ def prove_determinism(produce: Callable[[], Any], runs: int = 5) -> DeterminismP
     return DeterminismProof(
         runs=runs, hashes=hashes, deterministic=len(set(hashes)) == 1
     )
+

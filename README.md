@@ -24,12 +24,12 @@ performance. Static lint findings are review evidence, not ground truth.
 pip install -e ".[dev]"
 python -m pytest
 
-aimharness analyze prompts/summarize.md
-aimharness compare prompts/summarize.md --git-base origin/main
-aimharness check prompts/summarize.md
-aimharness graph --repo .
-aimharness prove prompts/summarize.md --runs 10
-aimharness ci --base origin/main
+aiharness analyze prompts/summarize.md
+aiharness compare prompts/summarize.md --git-base origin/main
+aiharness check prompts/summarize.md
+aiharness graph --repo .
+aiharness prove prompts/summarize.md --runs 10
+aiharness ci --base origin/main
 ```
 
 Exit codes are `0` for pass, `1` for a failed quality/policy gate, and `2` for a
@@ -39,26 +39,38 @@ usage or configuration error.
 
 ### 1. Provider adapters
 
-The included Claude Code adapter is pinned as `claude-code@2026-07` and detects:
+The Claude Code adapter is pinned as `claude-code@2026-07-25` and detects only
+Claude-owned locations:
 
-- `SKILL.md` skills;
+- `.claude/skills/**/SKILL.md` skills;
 - `.claude/agents/*.md` subagents;
 - `.claude/commands/*.md` commands;
-- `.claude/settings.json` hook declarations.
+- `.claude/rules/**/*.md` path-scoped or unconditional rules;
+- `.claude/settings.json` and `.claude/settings.local.json` hook declarations.
 
-Required fields, malformed known values, invalid JSON, invalid hook shapes, and
-invalid known-field types are authoritative errors. Unknown frontmatter fields
-are **forward-compatibility warnings**: provider schemas evolve, so an unknown
-field is suppressible with rationale after it is verified against current
-provider documentation.
+Required fields, malformed known values, invalid or duplicate-key JSON, invalid
+hook shapes, and invalid known-field types are authoritative errors. Unknown
+frontmatter fields are **forward-compatibility warnings**: provider schemas
+evolve, so an unknown field is suppressible with rationale after it is verified
+against current provider documentation.
 
 The generic frontmatter metric does not maintain a second field allowlist. The
-provider adapter is the single owner of versioned provider fields.
+provider adapter is the single owner of versioned provider fields. The snapshot
+covers the current Claude skill fields, subagent fields, rule path scoping,
+hook lifecycle events, and command/HTTP/MCP/prompt/agent hook types. Claude
+skills correctly treat all frontmatter fields as optional and `description` as
+recommended.
 
-The deterministic YAML subset supports top-level scalars, quoted strings,
-inline and block lists, booleans, integers, and literal/folded block scalars
-(`|`, `>`, and chomping modifiers). Nested mappings are rejected explicitly;
-they are never silently flattened into bogus top-level fields.
+A separate adapter validates provider-neutral `SKILL.md` files against the
+[Agent Skills specification](https://agentskills.io/specification), including
+required metadata, limits, directory/name agreement, nested metadata, and
+optional-field types. This prevents a generic Codex/OpenAI-compatible skill
+from being mislabeled as Claude.
+
+Frontmatter is parsed with a safe YAML parser. Nested mappings, block scalars,
+and lists are supported; duplicate keys, non-mapping roots, and non-string
+top-level keys fail closed. Timestamp-looking values remain strings so reports
+are JSON-safe.
 
 ### 2. Repository graph and progressive disclosure
 
@@ -89,10 +101,13 @@ estimator remains explicitly identified as `chars_div_4_approximation`.
 
 All prose-oriented analyzers use one `operative_prose()` representation.
 Fenced code, inline code, HTML comments, block quotes, and example/template
-sections are excluded where appropriate. This prevents:
+sections are excluded where appropriate. Script declaration analysis uses a
+separate representation: fenced workflow commands are retained, while explicit
+example/template sections are excluded. This prevents:
 
 - Markdown links shown inside backticks from becoming broken-link errors;
-- sample script commands from becoming executable declarations;
+- sample script commands from becoming executable declarations while still
+  validating real fenced workflow commands;
 - template placeholders in code from becoming unresolved placeholders;
 - prose examples from affecting ambiguity, hedging, filler, or offload checks.
 
@@ -153,9 +168,16 @@ Rules:
 
 ### 6. Deterministic script offloading
 
-Script declarations are extracted only from operative prose. Referenced shell
-and Python files are checked for existence, file type, UTF-8, shebang,
-executable bit, and syntax (`bash -n` or `compile()`).
+Script declarations are extracted from prose, links, inline code, and fenced
+workflow blocks. Explicit examples are excluded. Referenced shell and Python
+files are contained to the resource directory and checked for existence, file
+type, UTF-8, and syntax (`bash -n` or `compile()`). Shell scripts are also
+checked for a shebang and executable bit.
+
+Claude command-hook script paths are resolved from
+`$CLAUDE_PROJECT_DIR`, contained to the project, and subjected to the same
+existence and syntax checks. Non-command hook types remain schema-validated but
+are not executed.
 
 Opportunity detection reports a deterministic-operation sentence after one
 strong signal rather than requiring two keyword hits. Confidence increases
@@ -173,11 +195,16 @@ Built-in profiles:
 - `advisory`: report without failing.
 
 `.aiharness.json` can define project profiles and exact requirements including
-`must_contain`, guarded regex checks, exact normalized headings, `max_tokens`,
-and `min_score`. Unknown configuration keys are rejected.
+`must_contain`, timeout-guarded regex checks, exact normalized headings,
+`max_tokens`, and `min_score`. Unknown or duplicate keys, wrong container
+types, invalid ranges, and malformed policy values are rejected.
 
-New resources cannot pass on an empty check list: they must be valid, satisfy
-the selected policy floor, and pass matching expectations.
+New and changed resources cannot pass merely because their relative score did
+not regress: they must be valid, satisfy the selected absolute policy floor,
+and pass matching expectations. The default discovery globs include root and
+nested `AGENTS.md`, `CLAUDE.md`, `.agents/skills`, `.claude/skills`,
+`.claude/agents`, `.claude/commands`, `.claude/rules`, and Claude settings
+files.
 
 ## Evaluation suites
 
@@ -196,10 +223,12 @@ independent review:
 
 ### False-positive corpus
 
-`benchmarks/false_positive_corpus/cases.json` contains 41 independently styled
-reference cases covering complementary rules, documented placeholder syntax,
-documented links, and explicit acceptance criteria. The standing test requires
-that none grade F and that adapter-claimed cases emit no schema errors.
+`benchmarks/false_positive_corpus/cases.json` contains 14 unique, curated hard
+negatives spanning prompts, references, AGENTS.md, open Agent Skills, current
+Claude skills, subagents, commands, settings events, hook types, documented
+placeholder/link syntax, and fenced script workflows. The standing test
+enforces content uniqueness, category breadth, expected provider attribution,
+no F grades, and no schema errors.
 
 This is a false-positive regression corpus, not a substitute for a frozen,
 independently labeled held-out benchmark with inter-rater agreement.
@@ -220,8 +249,10 @@ silently regress while line coverage remains high.
 
 `run_behavioral_eval` can execute baseline and candidate instructions over the
 same fixed tasks. Deterministic assertions decide first. Ties may be evaluated
-by a provenance-aware, content-addressed, order-swapped judge. Artifacts record
-model/provider/version, settings, rubric version, and decisions.
+by a provenance-aware, content-addressed, order-swapped judge. Model and judge
+provenance is mandatory, JSON-safe, included in cache keys, and checked again
+on cache reads. Artifacts record model/provider/version, settings, rubric
+version, and decisions.
 
 A cached judgment enables deterministic replay; it does not make the original
 model call deterministic or establish semantic truth.
@@ -247,16 +278,19 @@ Development/build dependencies are constrained in `constraints.txt`.
 | Capability | Status |
 |---|---|
 | Generic Markdown prompts/agents/skills/references | Supported as heuristic lint |
-| Claude Code skills, agents, commands, settings hooks | Supported by versioned adapter |
+| Open Agent Skills (`SKILL.md`) | Supported by versioned Agent Skills adapter |
+| Claude Code skills, agents, commands, settings hooks | Supported by path-scoped versioned adapter |
+| AGENTS.md and CLAUDE.md | Discovered and assessed as generic instructions |
+| Claude `.claude/rules` | Supported by path-scoped schema validation and generic lint |
 | Block-scalar frontmatter | Supported |
-| Nested YAML mappings | Explicitly unsupported; reported without flattening |
+| Nested YAML mappings and duplicate-key rejection | Supported |
 | Relative links, fragments, containment, cycles, orphans | Verified by repository graph |
 | Progressive disclosure | Findings plus eager/deferred/transitive footprint |
 | Referenced shell/Python syntax | Verified |
 | Deterministic-offload opportunities | Confidence-qualified review findings |
 | External URLs | Not probed |
 | Model-specific tokenization | Not supported; approximation identity is reported |
-| OpenAI/Codex, Copilot, Cursor, Gemini, MCP schemas | Not yet supported |
+| Provider-specific Copilot, Cursor, Gemini, and MCP schemas | Not yet supported |
 | Embedded JSON/TOML/XML/template linting in Markdown | Not yet supported |
 | Hook lifecycle semantics beyond declaration shape | Not yet supported |
 | Independently labeled held-out quality benchmark | Not yet supported |
@@ -269,7 +303,7 @@ Development/build dependencies are constrained in `constraints.txt`.
   precedence, or actor intent.
 - Progressive-disclosure thresholds are project defaults and require empirical
   calibration by provider and resource type.
-- The 41-case corpus controls known false positives but is not external human
-  validation.
+- The 14-case curated corpus controls known false positives but is not external
+  human validation.
 - Static evaluation cannot demonstrate improved model behavior; use behavioral
   tasks and independent reviewers for that claim.

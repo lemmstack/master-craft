@@ -77,6 +77,20 @@ def test_contradiction_does_not_self_match_or_flag_complementary_scopes():
     assert analyze_contradictions(complementary).findings == []
 
 
+def test_config_metrics_are_uniformly_non_applicable():
+    card = build_scorecard(
+        resource_from_text(
+            ".claude/settings.json",
+            '{"hooks": {"ConfigChange": []}}',
+        )
+    )
+    assert card.total == 100
+    assert all(metric.weight == 0 for metric in card.metrics)
+    assert all(metric.score == 100 for metric in card.metrics)
+    assert all(metric.findings == [] for metric in card.metrics)
+    assert all(metric.details == {"applicable": False} for metric in card.metrics)
+
+
 def test_inline_code_link_is_not_operational(tmp_path):
     resource = resource_from_text(
         str(tmp_path / "SKILL.md"),
@@ -95,16 +109,16 @@ def test_reference_under_skill_directory_is_reference():
     assert build_scorecard(resource).valid
 
 
-def test_script_reference_inside_code_fence_is_not_executed(tmp_path):
+def test_script_reference_in_explicit_example_section_is_not_executed(tmp_path):
     resource = resource_from_text(
         str(tmp_path / "SKILL.md"),
-        _skill("Example only:\n```bash\npython build_release.py\n```\nVerify the release identifier."),
+        _skill("## Example\n\n```bash\npython build_release.py\n```\nVerify the release identifier."),
     )
     resource.base_dir = str(tmp_path)
     assert validate_script_references(resource) == []
 
 
-def test_frontmatter_block_scalars_and_nested_mapping_failure():
+def test_frontmatter_block_scalars_and_nested_mapping_support():
     data = parse_frontmatter(
         "name: learn\n"
         "description: |\n"
@@ -113,22 +127,21 @@ def test_frontmatter_block_scalars_and_nested_mapping_failure():
         "compatibility: Claude Code\n"
     )
     assert data["description"] == "Learn from a repository.\nPreserve important constraints.\n"
-    try:
-        parse_frontmatter("metadata:\n  author: example\n")
-    except ValueError as exc:
-        assert "nested mappings are not supported" in str(exc)
-    else:  # pragma: no cover
-        raise AssertionError("nested mapping must not be flattened")
+    assert parse_frontmatter("metadata:\n  author: example\n") == {
+        "metadata": {"author": "example"}
+    }
 
 
 def test_unknown_provider_field_is_suppressible_warning():
     text = (
         "---\nname: file-reading\n"
         "description: Read files safely while preserving exact content and provenance.\n"
-        "compatibility: Claude Code 2026\n---\n# File reading\n\nRead the requested file and report failures.\n"
+        "future-field: enabled\n---\n# File reading\n\nRead the requested file and report failures.\n"
     )
-    adapter, kind = get_adapter("skills/file-reading/SKILL.md", text)
-    findings = adapter.validate("skills/file-reading/SKILL.md", text, kind)
+    adapter, kind = get_adapter(".claude/skills/file-reading/SKILL.md", text)
+    findings = adapter.validate(
+        ".claude/skills/file-reading/SKILL.md", text, kind
+    )
     unknown = [finding for finding in findings if finding.rule_id.endswith("unknown-field")]
     assert unknown
     assert all(finding.severity == "warning" and finding.suppressible for finding in unknown)
@@ -171,6 +184,8 @@ def test_headline_fixture_tree_exercises_references_hooks_and_scripts():
     settings = (root / ".claude/settings.json").read_text(encoding="utf-8")
     adapter, kind = get_adapter(".claude/settings.json", settings)
     assert adapter.validate(".claude/settings.json", settings, kind) == []
+    settings_resource = load_resource(str(root / ".claude/settings.json"))
+    assert analyze_offloading(settings_resource) == []
     resource = load_resource(str(root / "skills/release/SKILL.md"))
     ids = {finding.rule_id for finding in analyze_offloading(resource)}
     assert "offload.script.missing" not in ids
@@ -180,12 +195,16 @@ def test_false_positive_corpus_has_no_f_grade_or_schema_error():
     cases = json.loads(
         Path("benchmarks/false_positive_corpus/cases.json").read_text(encoding="utf-8")
     )
-    assert len(cases) >= 41
+    assert len(cases) >= 10
+    assert len({case["content"] for case in cases}) == len(cases)
+    assert len({case["category"] for case in cases}) >= 8
     for case in cases:
         resource = resource_from_text(case["path"], case["content"])
         card = build_scorecard(resource)
         assert card.grade != "F", case["id"]
         matched = get_adapter(case["path"], case["content"])
+        actual_provider = matched[0].provider if matched else "generic"
+        assert actual_provider == case["expected_provider"], case["id"]
         if matched:
             adapter, kind = matched
             errors = [

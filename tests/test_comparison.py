@@ -104,3 +104,4 @@ class TestThresholds:
         result = compare_resources(baseline, candidate, neutral_band=1000.0)
         assert result.verdict == Verdict.MIXED
         assert result.improvements and result.regressions
+

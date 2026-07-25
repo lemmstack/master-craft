@@ -20,3 +20,4 @@ endpoint before reporting success.
 ./scripts/deploy.sh --env staging
 curl -fsS https://staging.example.test/healthz
 ```
+

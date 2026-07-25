@@ -52,6 +52,32 @@ class TestAnalyze:
         ])
         assert code == 1
 
+    def test_valid_but_below_floor_exits_1(self, workspace, capsys):
+        weak = workspace / "prompts" / "weak.md"
+        weak.write_text(
+            "You might possibly handle various things appropriately as needed "
+            "and update stuff somehow whenever it seems relevant.\n"
+        )
+        code = main(["analyze", str(weak)])
+        assert code == 1
+        assert "Policy Failures" in capsys.readouterr().out
+
+    def test_malformed_config_is_usage_error_not_traceback(
+        self, workspace, capsys
+    ):
+        cfg = workspace / ".aiharness.json"
+        cfg.write_text('{"resource_globs": "prompts/**"}')
+        code = main(
+            [
+                "analyze",
+                str(workspace / "prompts" / "clean.md"),
+                "--config",
+                str(cfg),
+            ]
+        )
+        assert code == 2
+        assert "resource_globs" in capsys.readouterr().err
+
 
 class TestCompare:
     def test_improved_exits_0(self, workspace, capsys):
@@ -68,6 +94,15 @@ class TestCompare:
             "--baseline", str(workspace / "prompts" / "clean.md"),
         ])
         assert code == 1
+        assert "DEGRADED" in capsys.readouterr().out
+
+    def test_fail_on_never_overrides_default_policy(self, workspace, capsys):
+        code = main([
+            "compare", str(workspace / "prompts" / "messy.md"),
+            "--baseline", str(workspace / "prompts" / "clean.md"),
+            "--fail-on", "never",
+        ])
+        assert code == 0
         assert "DEGRADED" in capsys.readouterr().out
 
     def test_json_verdict(self, workspace, capsys):

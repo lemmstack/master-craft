@@ -67,6 +67,9 @@ def review_resource(
     name: Optional[str] = None,
     resource_type: Optional[str] = None,
     spec: Optional[dict] = None,
+    min_score: float = 70.0,
+    require_valid: bool = True,
+    policy_name: str = "default",
 ) -> dict:
     """Analyze a single resource (initial creation): provider schema
     findings, heuristic scorecard, expectation checks, markdown review."""
@@ -75,17 +78,50 @@ def review_resource(
     card = build_scorecard(resource)
     checks = run_expectation_checks(resource, spec) if spec else []
     error_findings = errors_in(findings)
+    schema_error_findings = [
+        finding
+        for finding in error_findings
+        if finding.analysis_type == "schema"
+    ]
+    repository_error_findings = [
+        finding
+        for finding in error_findings
+        if finding.analysis_type != "schema"
+    ]
+    policy_failures: List[str] = []
+    if require_valid and error_findings:
+        policy_failures.append(
+            f"{len(error_findings)} authoritative validation error(s)"
+        )
+    if require_valid and not card.valid:
+        policy_failures.append(
+            f"{len(card.critical_failures)} critical validity failure(s)"
+        )
+    if card.total < min_score:
+        policy_failures.append(
+            f"score {card.total:.1f} is below floor {min_score:.1f}"
+        )
+    policy = {
+        "name": policy_name,
+        "min_score": float(min_score),
+        "require_valid": bool(require_valid),
+        "passed": not policy_failures,
+        "failures": policy_failures,
+    }
     return {
         "provider": provider_info,
         "findings": [f.as_dict() for f in findings],
-        "schema_errors": [f.rule_id for f in error_findings],
+        "validation_errors": [f.rule_id for f in error_findings],
+        "schema_errors": [f.rule_id for f in schema_error_findings],
+        "repository_errors": [f.rule_id for f in repository_error_findings],
         "scorecard": card.as_dict(),
         "checks": [c.as_dict() for c in checks],
         "checks_passed": checks_pass(checks),
-        "passed": checks_pass(checks) and card.valid and not error_findings,
+        "policy": policy,
+        "passed": checks_pass(checks) and not policy_failures,
         "report_markdown": render_review(
             card, checks=checks or None, findings=findings or None,
-            provider=provider_info,
+            provider=provider_info, policy=policy,
         ),
     }
 
@@ -99,6 +135,9 @@ def evaluate_change(
     resource_type: Optional[str] = None,
     spec: Optional[dict] = None,
     neutral_band: float = 1.0,
+    min_score: float = 70.0,
+    require_valid: bool = True,
+    policy_name: str = "default",
 ) -> dict:
     """Compare a baseline and candidate version of a resource.
 
@@ -114,18 +153,30 @@ def evaluate_change(
     candidate = _load(candidate_path, candidate_text, name, resource_type)
     comp = compare_resources(baseline, candidate, neutral_band=neutral_band)
 
-    # Schema gate compares provider (schema) errors only: repository/
-    # script findings depend on disk context that an in-memory baseline
-    # cannot reproduce, so they inform but do not gate a comparison.
+    # The regression-specific schema gate compares provider errors because an
+    # in-memory baseline cannot reproduce repository context. Absolute policy,
+    # however, must still reject every current candidate validation error,
+    # including missing, malformed, or escaping scripts.
     provider_info, candidate_findings = structured_findings(candidate)
     _, baseline_findings = structured_findings(baseline)
     baseline_error_ids = {
         f.rule_id for f in errors_in(baseline_findings) if f.analysis_type == "schema"
     }
+    candidate_schema_errors = [
+        f
+        for f in errors_in(candidate_findings)
+        if f.analysis_type == "schema"
+    ]
+    candidate_validation_errors = errors_in(candidate_findings)
+    candidate_repository_errors = [
+        finding
+        for finding in candidate_validation_errors
+        if finding.analysis_type != "schema"
+    ]
     schema_regressions = sorted(
         {
             f.rule_id
-            for f in errors_in(candidate_findings)
+            for f in candidate_schema_errors
             if f.analysis_type == "schema" and f.rule_id not in baseline_error_ids
         }
     )
@@ -133,11 +184,27 @@ def evaluate_change(
     checks = run_expectation_checks(candidate, spec) if spec else []
     verdict = comp.verdict.value
     gate = None
+    policy_failures: List[str] = []
+    if require_valid and candidate_validation_errors:
+        policy_failures.append(
+            f"{len(candidate_validation_errors)} authoritative validation error(s)"
+        )
+    if require_valid and not comp.candidate.valid:
+        policy_failures.append(
+            f"{len(comp.candidate.critical_failures)} critical validity failure(s)"
+        )
+    if comp.candidate.total < min_score:
+        policy_failures.append(
+            f"candidate score {comp.candidate.total:.1f} is below floor {min_score:.1f}"
+        )
     if schema_regressions:
         verdict = "degraded"
         gate = "schema_failure"
     elif comp.critical_regressions:
         gate = "critical_failure"
+    if policy_failures:
+        verdict = "degraded"
+        gate = gate or "policy_failure"
     if checks and not checks_pass(checks):
         verdict = "degraded"
         gate = gate or "expectation_failure"
@@ -147,11 +214,27 @@ def evaluate_change(
     payload["gate"] = gate
     payload["provider"] = provider_info
     payload["findings"] = [f.as_dict() for f in candidate_findings]
+    payload["validation_errors"] = [
+        finding.rule_id for finding in candidate_validation_errors
+    ]
+    payload["schema_errors"] = [
+        finding.rule_id for finding in candidate_schema_errors
+    ]
+    payload["repository_errors"] = [
+        finding.rule_id for finding in candidate_repository_errors
+    ]
     payload["schema_regressions"] = schema_regressions
     payload["checks"] = [c.as_dict() for c in checks]
+    payload["policy"] = {
+        "name": policy_name,
+        "min_score": float(min_score),
+        "require_valid": bool(require_valid),
+        "passed": not policy_failures,
+        "failures": policy_failures,
+    }
     payload["report_markdown"] = render_comparison(
         comp, final_verdict=verdict, checks=checks or None, gate=gate,
-        findings=candidate_findings or None,
+        findings=candidate_findings or None, policy=payload["policy"],
     )
     return payload
 

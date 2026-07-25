@@ -8,6 +8,13 @@ import json
 
 from aiharness.judge import CachedJudge, JudgeDecision, majority_vote
 
+PROVENANCE = {
+    "provider": "fixture",
+    "model": "scripted-judge",
+    "settings": {"temperature": 0},
+    "judge_version": "1",
+}
+
 
 def make_judge(winner="candidate", calls=None):
     def judge(baseline, candidate, rubric):
@@ -34,7 +41,9 @@ class TestCachedJudge:
     def test_first_call_invokes_judge_and_caches(self, tmp_path):
         calls = []
         cache = tmp_path / "judge-cache.json"
-        judge = CachedJudge(make_judge(calls=calls), str(cache))
+        judge = CachedJudge(
+            make_judge(calls=calls), str(cache), provenance=PROVENANCE
+        )
         d1 = judge.compare("base text", "cand text", "which is clearer?")
         d2 = judge.compare("base text", "cand text", "which is clearer?")
         assert d1.winner == d2.winner == "candidate"
@@ -43,18 +52,24 @@ class TestCachedJudge:
 
     def test_cache_survives_new_instance(self, tmp_path):
         cache = tmp_path / "judge-cache.json"
-        CachedJudge(make_judge(winner="baseline"), str(cache)).compare("a", "b", "r")
+        CachedJudge(
+            make_judge(winner="baseline"), str(cache), provenance=PROVENANCE
+        ).compare("a", "b", "r")
         calls = []
         # A different underlying judge would answer differently, but the
         # cache pins the original decision: replay-deterministic.
-        judge2 = CachedJudge(make_judge(winner="candidate", calls=calls), str(cache))
+        judge2 = CachedJudge(
+            make_judge(winner="candidate", calls=calls),
+            str(cache),
+            provenance=PROVENANCE,
+        )
         decision = judge2.compare("a", "b", "r")
         assert decision.winner == "baseline"
         assert calls == []
 
     def test_different_inputs_get_different_cache_entries(self, tmp_path):
         cache = tmp_path / "judge-cache.json"
-        judge = CachedJudge(make_judge(), str(cache))
+        judge = CachedJudge(make_judge(), str(cache), provenance=PROVENANCE)
         judge.compare("a", "b", "r1")
         judge.compare("a", "b", "r2")
         data = json.loads(cache.read_text())
@@ -63,7 +78,7 @@ class TestCachedJudge:
     def test_corrupt_cache_is_rebuilt(self, tmp_path):
         cache = tmp_path / "judge-cache.json"
         cache.write_text("{corrupt")
-        judge = CachedJudge(make_judge(), str(cache))
+        judge = CachedJudge(make_judge(), str(cache), provenance=PROVENANCE)
         decision = judge.compare("a", "b", "r")
         assert decision.winner == "candidate"
         assert json.loads(cache.read_text())

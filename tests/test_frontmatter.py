@@ -1,9 +1,4 @@
-"""Tests for the minimal YAML-subset frontmatter parser.
-
-The parser intentionally supports only the subset of YAML used by
-agent/skill frontmatter: scalars, quoted strings, inline lists,
-block lists, booleans, and integers. It must be fully deterministic.
-"""
+"""Tests for strict, safe YAML frontmatter parsing."""
 import pytest
 
 from aiharness.frontmatter import parse_frontmatter, split_frontmatter
@@ -74,7 +69,29 @@ class TestParseFrontmatter:
 
     def test_empty_value(self):
         data = parse_frontmatter("name:")
-        assert data == {"name": ""}
+        assert data == {"name": None}
+
+    def test_nested_mapping(self):
+        data = parse_frontmatter(
+            "metadata:\n  author: quality-team\nhooks:\n  PreToolUse: []\n"
+        )
+        assert data == {
+            "metadata": {"author": "quality-team"},
+            "hooks": {"PreToolUse": []},
+        }
+
+    def test_duplicate_key_raises(self):
+        with pytest.raises(ValueError, match="duplicate key"):
+            parse_frontmatter("name: first\nname: second\n")
+
+    def test_timestamp_is_kept_as_string(self):
+        assert parse_frontmatter("expires: 2026-12-31") == {
+            "expires": "2026-12-31"
+        }
+
+    def test_non_string_mapping_key_raises(self):
+        with pytest.raises(ValueError, match="key must be a string"):
+            parse_frontmatter("1: value")
 
     def test_comments_and_blank_lines_ignored(self):
         data = parse_frontmatter("# a comment\n\nname: x\n")

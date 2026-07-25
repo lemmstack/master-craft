@@ -119,3 +119,4 @@ class TestAdversarialGaming:
         card = build_scorecard(resource_from_text("prompts/p.md", ""))
         assert card.valid is False
         assert card.grade == "F"
+

@@ -5,8 +5,11 @@ from aiharness.detect import load_resource, resource_from_text
 from aiharness.offload import (
     analyze_offloading,
     detect_offload_opportunities,
+    script_references,
+    validate_hook_script_references,
     validate_script_references,
 )
+from aiharness.orchestrator import evaluate_change, review_resource
 
 
 def make_skill(tmp_path, body, scripts=None):
@@ -40,6 +43,43 @@ class TestScriptValidation:
         findings = validate_script_references(resource)
         assert findings[0].rule_id == "offload.script.missing"
         assert findings[0].severity == "error"
+        review = review_resource(path=resource.path, min_score=0)
+        assert review["schema_errors"] == ["agent-skills.frontmatter.missing"]
+        assert review["repository_errors"] == ["offload.script.missing"]
+        assert set(review["validation_errors"]) == {
+            "agent-skills.frontmatter.missing",
+            "offload.script.missing",
+        }
+
+    def test_changed_resource_with_missing_script_fails_absolute_policy(
+        self, tmp_path
+    ):
+        frontmatter = (
+            "---\n"
+            "name: deploy\n"
+            "description: Validate release manifests and report exact failures.\n"
+            "---\n"
+        )
+        resource = make_skill(
+            tmp_path,
+            frontmatter
+            + "Run `scripts/gone.sh` to validate every release manifest. "
+            "Stop on failure and report the exact diagnostic evidence.\n",
+        )
+        result = evaluate_change(
+            baseline_text=(
+                frontmatter
+                + "Validate every release manifest. Stop on failure and report "
+                "the exact diagnostic evidence.\n"
+            ),
+            candidate_path=resource.path,
+            name="skills/deploy/SKILL.md",
+            min_score=0,
+        )
+        assert result["verdict"] == "degraded"
+        assert result["gate"] == "policy_failure"
+        assert result["schema_errors"] == []
+        assert result["repository_errors"] == ["offload.script.missing"]
 
     def test_shell_syntax_error_detected(self, tmp_path):
         bad = "#!/usr/bin/env bash\nif [ true; then echo hi\n"
@@ -87,6 +127,81 @@ class TestScriptValidation:
             "Example:\n```bash\n./scripts/not-real.sh\n```\nContinue the analysis.\n",
         )
         assert validate_script_references(resource) == []
+
+    def test_fenced_workflow_is_a_declaration(self, tmp_path):
+        resource = make_skill(
+            tmp_path,
+            "## Workflow\n\n```bash\npython scripts/not-real.py\n```\n"
+            "Interpret the machine-readable result after the command exits.\n",
+        )
+        assert script_references(resource) == ["scripts/not-real.py"]
+        findings = validate_script_references(resource)
+        assert findings[0].rule_id == "offload.script.missing"
+
+    def test_script_cannot_escape_resource_directory(self, tmp_path):
+        outside = tmp_path / "skills" / "outside.py"
+        outside.parent.mkdir(parents=True)
+        outside.write_text("#!/usr/bin/env python3\nprint('outside')\n")
+        resource = make_skill(
+            tmp_path,
+            "Run `../outside.py` to validate the input, then report the result.\n",
+        )
+        findings = validate_script_references(resource)
+        assert findings[0].rule_id == "offload.script.escapes-resource"
+
+
+class TestHookScriptValidation:
+    def test_valid_project_relative_hook_script_is_clean(self, tmp_path):
+        hook = tmp_path / ".claude" / "hooks" / "validate.py"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("#!/usr/bin/env python3\nprint('ok')\n")
+        settings = tmp_path / ".claude" / "settings.json"
+        settings.write_text(
+            '{"hooks":{"ConfigChange":[{"hooks":['
+            '{"type":"command","command":"python '
+            '\\"$CLAUDE_PROJECT_DIR/.claude/hooks/validate.py\\""}]}]}}'
+        )
+        assert validate_hook_script_references(load_resource(str(settings))) == []
+
+    def test_missing_hook_script_is_error(self, tmp_path):
+        settings = tmp_path / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(
+            '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":['
+            '{"type":"command","command":"python '
+            '\\"$CLAUDE_PROJECT_DIR/.claude/hooks/validate.py\\""}]}]}}'
+        )
+        findings = validate_hook_script_references(load_resource(str(settings)))
+        assert any(f.rule_id == "offload.script.missing" for f in findings)
+
+    def test_hook_script_syntax_is_checked(self, tmp_path):
+        hook = tmp_path / ".claude" / "hooks" / "validate.py"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("#!/usr/bin/env python3\ndef broken(:\n")
+        settings = tmp_path / ".claude" / "settings.json"
+        settings.write_text(
+            '{"hooks":{"ConfigChange":[{"hooks":['
+            '{"type":"command","command":"python '
+            '\\"$CLAUDE_PROJECT_DIR/.claude/hooks/validate.py\\""}]}]}}'
+        )
+        findings = analyze_offloading(load_resource(str(settings)))
+        assert any(f.rule_id == "offload.script.python-syntax" for f in findings)
+
+    def test_hook_script_cannot_escape_project(self, tmp_path):
+        outside = tmp_path.parent / "outside.py"
+        outside.write_text("#!/usr/bin/env python3\nprint('outside')\n")
+        settings = tmp_path / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(
+            '{"hooks":{"ConfigChange":[{"hooks":['
+            '{"type":"command","command":"python ../outside.py"}]}]}}'
+        )
+        findings = validate_hook_script_references(load_resource(str(settings)))
+        assert findings[0].rule_id == "offload.hook-script.escapes-project"
+
+    def test_non_config_resource_has_no_hook_findings(self):
+        resource = resource_from_text("prompts/p.md", '{"hooks": {}}')
+        assert validate_hook_script_references(resource) == []
 
 
 class TestOpportunityDetection:

@@ -58,3 +58,4 @@ class TestRenderComparison:
         assert "DEGRADED" in report
         assert "Total" in report
         assert "robustness.placeholders" in report
+

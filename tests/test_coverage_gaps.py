@@ -166,7 +166,14 @@ class TestJudgeEdgeCases:
         cache = tmp_path / "cache.json"
         cache.write_text("[1, 2, 3]")
         judge = CachedJudge(
-            lambda b, c, r: JudgeDecision("tie", "even"), str(cache)
+            lambda b, c, r: JudgeDecision("tie", "even"),
+            str(cache),
+            provenance={
+                "provider": "fixture",
+                "model": "scripted-judge",
+                "settings": {"temperature": 0},
+                "judge_version": "1",
+            },
         )
         assert judge.compare("a", "b", "r").winner == "tie"
         assert isinstance(json.loads(cache.read_text()), dict)

@@ -103,3 +103,4 @@ class TestPackageSurface:
 
         cfg = load_config(str(REPO / ".aiharness.json"))
         assert cfg.resource_globs
+

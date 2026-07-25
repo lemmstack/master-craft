@@ -60,6 +60,13 @@ class TestDetectType:
     def test_prompts_directory_hint(self):
         assert detect_type("prompts/foo.md", REFERENCE_DOC) == ResourceType.PROMPT
 
+    def test_claude_rule_with_frontmatter_is_an_instruction(self):
+        rule = "---\npaths: [src/**/*.py]\n---\nUse Ruff for Python files.\n"
+        assert (
+            detect_type(".claude/rules/python/style.md", rule)
+            == ResourceType.PROMPT
+        )
+
 
 class TestLoadResource:
     def test_load_resource_reads_and_detects(self, tmp_path):
@@ -94,7 +101,7 @@ class TestLoadResource:
 
     def test_load_resource_broken_frontmatter_kept_as_empty(self, tmp_path):
         p = tmp_path / "broken.md"
-        p.write_text("---\n:::: not yaml at all\n---\n# Body\n")
+        p.write_text("---\nname: [not closed\n---\n# Body\n")
         res = load_resource(str(p))
         assert res.frontmatter == {}
         assert res.frontmatter_error is not None

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
+from aiharness.providers.agent_skills import AgentSkillsAdapter
 from aiharness.providers.claude_code import ClaudeCodeAdapter
 
 
@@ -36,7 +37,10 @@ class _ForwardCompatibleAdapter:
         return findings
 
 
-_ADAPTERS = [_ForwardCompatibleAdapter(ClaudeCodeAdapter())]
+_ADAPTERS = [
+    _ForwardCompatibleAdapter(ClaudeCodeAdapter()),
+    _ForwardCompatibleAdapter(AgentSkillsAdapter()),
+]
 
 
 def get_adapter(path: str, text: str) -> Optional[Tuple[object, str]]:

@@ -37,6 +37,30 @@ class TestReviewResource:
         assert result["checks"][0]["passed"] is True
         assert result["checks_passed"] is True
 
+    def test_score_floor_is_part_of_pass_fail_result(self):
+        weak = (
+            "You might possibly handle various things appropriately as needed "
+            "and update stuff accordingly somehow whenever it seems relevant.\n"
+        )
+        result = review_resource(text=weak, name="prompts/weak.md")
+        assert result["scorecard"]["valid"] is True
+        assert result["scorecard"]["total"] < 70
+        assert result["passed"] is False
+        assert result["policy"]["passed"] is False
+        assert "below floor" in result["policy"]["failures"][0]
+        assert "Policy Failures" in result["report_markdown"]
+
+    def test_advisory_policy_can_report_without_failing(self):
+        result = review_resource(
+            text="TODO: replace this incomplete instruction. {{value}}\n",
+            name="prompts/incomplete.md",
+            min_score=0,
+            require_valid=False,
+            policy_name="advisory",
+        )
+        assert result["scorecard"]["valid"] is False
+        assert result["passed"] is True
+
 
 class TestEvaluateChange:
     def test_improvement_detected(self):
@@ -77,6 +101,22 @@ class TestEvaluateChange:
         a = evaluate_change(baseline_text=CLEAN, candidate_text=MESSY, name="p.txt")
         b = evaluate_change(baseline_text=CLEAN, candidate_text=MESSY, name="p.txt")
         assert a == b
+
+    def test_absolute_score_floor_blocks_below_floor_improvement(self):
+        baseline = (
+            "You might possibly handle things appropriately as needed somehow "
+            "and report various useful details when relevant.\n"
+        )
+        candidate = baseline + "Report the selected input path.\n"
+        result = evaluate_change(
+            baseline_text=baseline,
+            candidate_text=candidate,
+            name="prompts/weak.md",
+        )
+        assert result["candidate"]["total"] < 70
+        assert result["verdict"] == "degraded"
+        assert result["gate"] == "policy_failure"
+        assert result["policy"]["passed"] is False
 
 
 class TestRunExpectations:

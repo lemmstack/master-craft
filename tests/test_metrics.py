@@ -266,3 +266,4 @@ class TestRunAnalyzers:
         first = [(m.id, m.score, tuple(m.findings)) for m in run_analyzers(r)]
         second = [(m.id, m.score, tuple(m.findings)) for m in run_analyzers(r)]
         assert first == second
+

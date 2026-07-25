@@ -57,3 +57,4 @@ class TestBuildScorecard:
     def test_scorecard_deterministic(self):
         r = resource_from_text("prompts/p.txt", BAD_PROMPT)
         assert build_scorecard(r).as_dict() == build_scorecard(r).as_dict()
+

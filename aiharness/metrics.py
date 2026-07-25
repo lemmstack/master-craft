@@ -11,6 +11,7 @@ import math
 import os
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import Callable, Dict, List
 
 from aiharness.detect import Resource, ResourceType
@@ -48,6 +49,15 @@ def _clamp(score: float) -> float:
 def analyzer(metric_id: str, name: str, weights: Dict[ResourceType, float]):
     def decorate(fn):
         def wrapped(resource: Resource) -> MetricResult:
+            if resource.type not in weights:
+                return MetricResult(
+                    id=metric_id,
+                    name=name,
+                    score=100.0,
+                    weight=0.0,
+                    findings=[],
+                    details={"applicable": False},
+                )
             score, findings, details = fn(resource)
             return MetricResult(
                 id=metric_id,
@@ -123,6 +133,17 @@ _P = ResourceType.PROMPT
 _R = ResourceType.REFERENCE
 
 
+def _is_claude_skill(resource: Resource) -> bool:
+    parts = [
+        part.lower()
+        for part in PurePosixPath(resource.path.replace("\\", "/")).parts
+    ]
+    if not parts or parts[-1] != "skill.md" or ".claude" not in parts[:-1]:
+        return False
+    claude_index = len(parts) - 1 - parts[::-1].index(".claude")
+    return "skills" in parts[claude_index + 1 : -1]
+
+
 @analyzer("structure.frontmatter", "Frontmatter validity", {_A: 3.0, _S: 3.0, _P: 0.0, _R: 0.0})
 def analyze_frontmatter(resource: Resource):
     if resource.type not in (_A, _S):
@@ -131,9 +152,29 @@ def analyze_frontmatter(resource: Resource):
 
     fm_text, _ = split_frontmatter(resource.raw)
     if fm_text is None:
+        if _is_claude_skill(resource):
+            return 80.0, [
+                "Claude Code skill frontmatter is optional, but a description is recommended for routing"
+            ], {"required": False}
         return 0.0, ["frontmatter block is missing"], {}
     if resource.frontmatter_error is not None:
         return 20.0, [f"frontmatter failed to parse: {resource.frontmatter_error}"], {}
+    if _is_claude_skill(resource):
+        description = resource.frontmatter.get("description")
+        findings = []
+        score = 100.0
+        if not description:
+            score = 80.0
+            findings.append(
+                "Claude Code recommends a description so the skill can be routed reliably"
+            )
+        elif not isinstance(description, str):
+            score = 60.0
+            findings.append("frontmatter 'description' should be a string")
+        return score, findings, {
+            "fields": sorted(resource.frontmatter),
+            "required": False,
+        }
     score = 100.0
     findings = []
     for required in ("name", "description"):

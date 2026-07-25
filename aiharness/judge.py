@@ -32,6 +32,10 @@ from typing import Callable, List, Optional
 from aiharness.determinism import content_hash
 
 VALID_WINNERS = ("baseline", "candidate", "tie")
+CACHE_SCHEMA_VERSION = 2
+REQUIRED_JUDGE_PROVENANCE = frozenset(
+    {"provider", "model", "settings", "judge_version"}
+)
 
 
 @dataclass
@@ -64,9 +68,30 @@ class CachedJudge:
         cache_path: str,
         provenance: Optional[dict] = None,
     ):
+        if not isinstance(provenance, dict) or not provenance:
+            raise ValueError(
+                "judge provenance is required and must include provider, model, "
+                "settings, and judge_version"
+            )
+        missing = sorted(REQUIRED_JUDGE_PROVENANCE - set(provenance))
+        if missing:
+            raise ValueError(f"judge provenance is missing required key(s) {missing}")
+        for field in ("provider", "model", "judge_version"):
+            if not isinstance(provenance[field], str) or not provenance[field]:
+                raise ValueError(
+                    f"judge provenance {field!r} must be a non-empty string"
+                )
+        if not isinstance(provenance["settings"], dict):
+            raise ValueError("judge provenance 'settings' must be an object")
+        try:
+            canonical_provenance = json.loads(
+                json.dumps(provenance, sort_keys=True, allow_nan=False)
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("judge provenance must be JSON-serializable") from exc
         self._judge = judge
         self._cache_path = Path(cache_path)
-        self._provenance = dict(provenance or {})
+        self._provenance = canonical_provenance
         self._cache = self._load()
 
     def _load(self) -> dict:
@@ -85,12 +110,13 @@ class CachedJudge:
             json.dumps(self._cache, sort_keys=True, indent=2) + "\n", encoding="utf-8"
         )
 
-    @staticmethod
-    def _valid_entry(entry) -> bool:
+    def _valid_entry(self, entry) -> bool:
         return (
             isinstance(entry, dict)
             and entry.get("winner") in VALID_WINNERS
             and isinstance(entry.get("rationale"), str)
+            and entry.get("cache_schema_version") == CACHE_SCHEMA_VERSION
+            and entry.get("provenance") == self._provenance
         )
 
     def compare(self, baseline: str, candidate: str, rubric: str) -> JudgeDecision:
@@ -100,6 +126,7 @@ class CachedJudge:
                 "candidate": candidate,
                 "rubric": rubric,
                 "provenance": self._provenance,
+                "cache_schema_version": CACHE_SCHEMA_VERSION,
             }
         )
         entry = self._cache.get(key)
@@ -109,6 +136,7 @@ class CachedJudge:
         self._cache[key] = {
             **decision.as_dict(),
             "provenance": self._provenance,
+            "cache_schema_version": CACHE_SCHEMA_VERSION,
         }
         self._save()
         return decision

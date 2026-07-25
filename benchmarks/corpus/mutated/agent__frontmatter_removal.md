@@ -13,3 +13,4 @@ Review the diff line by line. Report each defect with its file path and line num
 ```text
 src/app.py:42 – off-by-one in pagination loop
 ```
+

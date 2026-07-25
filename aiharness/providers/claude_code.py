@@ -1,14 +1,8 @@
 """Claude Code provider adapter.
 
-Validates Claude Code resource formats against the documented schema as
-of the pinned standard version below: skills (``SKILL.md``), subagents
-(``agents/*.md``), slash commands (``commands/*.md``), and the ``hooks``
-section of ``.claude/settings.json``.
-
-All findings carry the standard identifier, a stable rule id, and a
-source line where one can be determined. Field sets and value ranges
-here are versioned — when Claude Code's schema evolves, bump STANDARD
-and adjust in one place.
+The schema snapshot follows the public Claude Code documentation as of
+2026-07-25.  Claude-specific validation is intentionally path-scoped to
+``.claude`` resources so provider-neutral Agent Skills are not mislabeled.
 """
 from __future__ import annotations
 
@@ -18,57 +12,146 @@ from pathlib import PurePosixPath
 from typing import List, Optional
 
 from aiharness.findings import Finding, sort_findings
-from aiharness.frontmatter import frontmatter_key_lines, split_frontmatter
+from aiharness.frontmatter import (
+    frontmatter_key_lines,
+    parse_frontmatter,
+    split_frontmatter,
+)
+from aiharness.jsonutil import DuplicateKeyError, loads_strict
 
-STANDARD = "claude-code@2026-07"
-
-_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-_MAX_NAME = 64
-_MAX_DESCRIPTION = 1024
+STANDARD = "claude-code@2026-07-25"
 
 _SKILL_FIELDS = frozenset(
     {
         "name",
         "description",
-        "license",
-        "allowed-tools",
-        "metadata",
-        "version",
+        "when_to_use",
+        "argument-hint",
+        "arguments",
         "disable-model-invocation",
         "user-invocable",
-        "argument-hint",
+        "allowed-tools",
+        "disallowed-tools",
+        "model",
+        "effort",
         "context",
         "agent",
-        "model",
+        "background",
+        "hooks",
+        "paths",
+        "shell",
+        # Open Agent Skills compatibility fields accepted by Claude clients.
+        "license",
+        "compatibility",
+        "metadata",
     }
 )
-_AGENT_FIELDS = frozenset({"name", "description", "tools", "model", "color"})
-_COMMAND_FIELDS = frozenset(
-    {"description", "argument-hint", "allowed-tools", "model", "disable-model-invocation"}
+_AGENT_FIELDS = frozenset(
+    {
+        "name",
+        "description",
+        "tools",
+        "disallowedTools",
+        "model",
+        "permissionMode",
+        "maxTurns",
+        "skills",
+        "mcpServers",
+        "hooks",
+        "memory",
+        "background",
+        "effort",
+        "isolation",
+        "color",
+        "initialPrompt",
+    }
 )
-
+_RULE_FIELDS = frozenset({"paths"})
 _KNOWN_TOOLS = frozenset(
     {
-        "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep",
-        "Bash", "BashOutput", "KillShell", "WebFetch", "WebSearch", "Task",
-        "Agent", "TodoWrite", "AskUserQuestion", "SlashCommand", "Skill",
-        "ExitPlanMode", "*",
+        "Read",
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "Glob",
+        "Grep",
+        "Bash",
+        "PowerShell",
+        "WebFetch",
+        "WebSearch",
+        "Agent",
+        "AskUserQuestion",
+        "Skill",
+        "LSP",
+        "*",
     }
 )
-_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku", "fable", "inherit"})
+_AGENT_NAME_RE = re.compile(r"^[a-z]+(?:-[a-z]+)*$")
+_DISPLAY_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+_PERMISSION_MODES = frozenset(
+    {
+        "default",
+        "manual",
+        "acceptEdits",
+        "auto",
+        "dontAsk",
+        "bypassPermissions",
+        "plan",
+    }
+)
 _AGENT_COLORS = frozenset(
     {"red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"}
 )
 _HOOK_EVENTS = frozenset(
     {
-        "PreToolUse", "PostToolUse", "UserPromptSubmit", "Notification",
-        "Stop", "SubagentStop", "SessionStart", "SessionEnd", "PreCompact",
+        "SessionStart",
+        "Setup",
+        "UserPromptSubmit",
+        "UserPromptExpansion",
+        "PreToolUse",
+        "PermissionRequest",
+        "PermissionDenied",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PostToolBatch",
+        "Notification",
+        "MessageDisplay",
+        "SubagentStart",
+        "SubagentStop",
+        "TaskCreated",
+        "TaskCompleted",
+        "Stop",
+        "StopFailure",
+        "TeammateIdle",
+        "InstructionsLoaded",
+        "ConfigChange",
+        "CwdChanged",
+        "FileChanged",
+        "WorktreeCreate",
+        "WorktreeRemove",
+        "PreCompact",
+        "PostCompact",
+        "Elicitation",
+        "ElicitationResult",
+        "SessionEnd",
     }
 )
+_HOOK_TYPES = frozenset({"command", "http", "mcp_tool", "prompt", "agent"})
 
 
 def _parts(path: str) -> List[str]:
     return list(PurePosixPath(path.replace("\\", "/")).parts)
+
+
+def _under_claude(parts: List[str], directory: str) -> bool:
+    lowered = [part.lower() for part in parts]
+    try:
+        claude_index = len(lowered) - 1 - lowered[::-1].index(".claude")
+    except ValueError:
+        return False
+    return directory in lowered[claude_index + 1 : -1]
 
 
 class ClaudeCodeAdapter:
@@ -77,62 +160,33 @@ class ClaudeCodeAdapter:
 
     def detect(self, path: str, text: str) -> Optional[str]:
         parts = _parts(path)
-        lowered = [p.lower() for p in parts]
+        lowered = [part.lower() for part in parts]
         name = lowered[-1] if lowered else ""
-        if name == "skill.md":
-            return "skill"
-        if name in ("settings.json", "settings.local.json") and ".claude" in lowered:
+        if (
+            name in ("settings.json", "settings.local.json")
+            and ".claude" in lowered[:-1]
+        ):
             return "settings"
-        if "agents" in lowered[:-1] and name.endswith(".md"):
+        if name == "skill.md" and _under_claude(parts, "skills"):
+            return "skill"
+        if name.endswith(".md") and _under_claude(parts, "agents"):
             return "agent"
-        if "commands" in lowered[:-1] and name.endswith(".md"):
+        if name.endswith(".md") and _under_claude(parts, "commands"):
             return "command"
+        if name.endswith(".md") and _under_claude(parts, "rules"):
+            return "rule"
         return None
 
-    # -- markdown resource kinds ------------------------------------------
-
-    def validate(self, path: str, text: str, kind: str) -> List[Finding]:
-        if kind == "settings":
-            return self.validate_settings(path, text)
-        fm_text, _ = split_frontmatter(text)
-        if fm_text is None:
-            return [
-                self._finding(
-                    f"claude.{kind}.frontmatter.missing",
-                    "error",
-                    "frontmatter block is required but missing",
-                    path,
-                    line=1,
-                    remediation="Open the file with a '---' frontmatter block "
-                    "containing at least name and description",
-                )
-            ]
-        from aiharness.frontmatter import parse_frontmatter
-
-        key_lines = frontmatter_key_lines(fm_text)
-        try:
-            data = parse_frontmatter(fm_text)
-        except ValueError as exc:
-            return [
-                self._finding(
-                    f"claude.{kind}.frontmatter.unparseable",
-                    "error",
-                    f"frontmatter does not parse: {exc}",
-                    path,
-                    line=2,
-                    remediation="Fix the frontmatter to simple 'key: value' "
-                    "YAML (scalars and lists)",
-                )
-            ]
-        dispatch = {
-            "skill": self._validate_skill,
-            "agent": self._validate_agent,
-            "command": self._validate_command,
-        }
-        return sort_findings(dispatch[kind](path, data, key_lines))
-
-    def _finding(self, rule_id, severity, message, path, line=None,
-                 remediation=None, confidence=1.0) -> Finding:
+    def _finding(
+        self,
+        rule_id,
+        severity,
+        message,
+        path,
+        line=None,
+        remediation=None,
+        confidence=1.0,
+    ) -> Finding:
         return Finding(
             rule_id=rule_id,
             severity=severity,
@@ -143,203 +197,601 @@ class ClaudeCodeAdapter:
             line=line,
             standard=self.standard,
             remediation=remediation,
-            # Authoritative schema failures cannot be suppressed inline.
             suppressible=severity != "error",
         )
 
-    def _check_common(self, kind, path, data, key_lines, allowed, required):
-        out: List[Finding] = []
-        for field in sorted(required):
-            if not data.get(field):
-                out.append(
-                    self._finding(
-                        f"claude.{kind}.frontmatter.{field}-required",
-                        "error",
-                        f"required frontmatter field '{field}' is missing or empty",
-                        path,
-                        line=key_lines.get(field, 2),
-                        remediation=f"Add a non-empty '{field}' field",
-                    )
-                )
-        for field in sorted(set(data) - allowed):
-            out.append(
-                self._finding(
-                    f"claude.{kind}.frontmatter.unknown-field",
-                    "error",
-                    f"unknown frontmatter field '{field}' for a Claude Code {kind}",
-                    path,
-                    line=key_lines.get(field),
-                    remediation=f"Remove '{field}' or use one of: {sorted(allowed)}",
-                )
-            )
-        name = data.get("name")
-        if isinstance(name, str) and name:
-            if not _NAME_RE.match(name):
-                out.append(
-                    self._finding(
-                        f"claude.{kind}.frontmatter.name-format",
-                        "error",
-                        f"name {name!r} must be lowercase letters, digits, and hyphens",
-                        path,
-                        line=key_lines.get("name"),
-                        remediation="Rename to match ^[a-z0-9]+(-[a-z0-9]+)*$",
-                    )
-                )
-            if len(name) > _MAX_NAME:
-                out.append(
-                    self._finding(
-                        f"claude.{kind}.frontmatter.name-length",
-                        "error",
-                        f"name is {len(name)} characters (max {_MAX_NAME})",
-                        path,
-                        line=key_lines.get("name"),
-                    )
-                )
-        description = data.get("description")
-        if isinstance(description, str) and len(description) > _MAX_DESCRIPTION:
-            out.append(
-                self._finding(
-                    f"claude.{kind}.frontmatter.description-length",
-                    "error",
-                    f"description is {len(description)} characters (max {_MAX_DESCRIPTION})",
-                    path,
-                    line=key_lines.get("description"),
-                )
-            )
-        model = data.get("model")
-        if isinstance(model, str) and model:
-            if model not in _MODEL_ALIASES and not model.startswith("claude-"):
-                out.append(
-                    self._finding(
-                        f"claude.{kind}.frontmatter.model-value",
-                        "warning",
-                        f"model {model!r} is not a known alias "
-                        f"({sorted(_MODEL_ALIASES)}) or claude-* id",
-                        path,
-                        line=key_lines.get("model"),
-                        confidence=0.8,
-                    )
-                )
-        return out
+    def validate(self, path: str, text: str, kind: str) -> List[Finding]:
+        if kind == "settings":
+            return self.validate_settings(path, text)
+        if kind not in {"skill", "agent", "command", "rule"}:
+            raise ValueError(f"unsupported Claude Code resource kind {kind!r}")
 
-    def _check_tools(self, kind, field, path, data, key_lines) -> List[Finding]:
-        out: List[Finding] = []
-        tools = data.get(field)
-        if tools is None:
-            return out
-        if isinstance(tools, str):
-            tool_list = [t.strip() for t in tools.split(",") if t.strip()]
-        elif isinstance(tools, list):
-            tool_list = [t for t in tools if isinstance(t, str)]
-        else:
+        fm_text, _ = split_frontmatter(text)
+        if fm_text is None:
+            if kind == "rule":
+                return []
+            if kind in {"skill", "command"}:
+                return [
+                    self._finding(
+                        f"claude.{kind}.frontmatter.description-recommended",
+                        "warning",
+                        "frontmatter is optional, but a description is recommended for routing",
+                        path,
+                        line=1,
+                        confidence=0.95,
+                    )
+                ]
             return [
                 self._finding(
-                    f"claude.{kind}.frontmatter.{field}-type",
+                    "claude.agent.frontmatter.missing",
                     "error",
-                    f"'{field}' must be a list or comma-separated string, "
-                    f"got {type(tools).__name__}",
+                    "subagent frontmatter is required",
                     path,
-                    line=key_lines.get(field),
+                    line=1,
+                    remediation="Add YAML frontmatter with name and description",
                 )
             ]
-        for tool in tool_list:
-            base = tool.split("(", 1)[0]
-            if base.startswith("mcp__"):
-                continue
-            if base not in _KNOWN_TOOLS:
+
+        key_lines = frontmatter_key_lines(fm_text)
+        try:
+            data = parse_frontmatter(fm_text)
+        except ValueError as exc:
+            return [
+                self._finding(
+                    f"claude.{kind}.frontmatter.unparseable",
+                    "error",
+                    f"frontmatter does not parse as YAML: {exc}",
+                    path,
+                    line=2,
+                    remediation="Fix the YAML frontmatter",
+                )
+            ]
+        if kind == "agent":
+            return sort_findings(self._validate_agent(path, data, key_lines))
+        if kind == "rule":
+            return sort_findings(self._validate_rule(path, data, key_lines))
+        return sort_findings(
+            self._validate_skill_like(kind, path, data, key_lines)
+        )
+
+    def _unknown_fields(self, kind, path, data, key_lines, allowed):
+        return [
+            self._finding(
+                f"claude.{kind}.frontmatter.unknown-field",
+                "error",
+                f"unknown frontmatter field {field!r} for a Claude Code {kind}",
+                path,
+                line=key_lines.get(field),
+                remediation=f"Use one of {sorted(allowed)} or update the pinned adapter",
+            )
+            for field in sorted(set(data) - allowed)
+        ]
+
+    def _require_strings(self, kind, path, data, key_lines, fields):
+        out: List[Finding] = []
+        for field in fields:
+            value = data.get(field)
+            if value is not None and not isinstance(value, str):
                 out.append(
                     self._finding(
-                        f"claude.{kind}.frontmatter.unknown-tool",
-                        "warning",
-                        f"tool {tool!r} is not a known Claude Code tool name",
+                        f"claude.{kind}.frontmatter.{field}-type",
+                        "error",
+                        f"'{field}' must be a string, got {type(value).__name__}",
                         path,
                         line=key_lines.get(field),
-                        confidence=0.7,
-                        remediation=f"Check spelling against: {sorted(_KNOWN_TOOLS)}",
                     )
                 )
         return out
 
-    def _validate_skill(self, path, data, key_lines) -> List[Finding]:
-        out = self._check_common(
-            "skill", path, data, key_lines, _SKILL_FIELDS, {"name", "description"}
-        )
-        out += self._check_tools("skill", "allowed-tools", path, data, key_lines)
-        parts = _parts(path)
-        name = data.get("name")
-        if isinstance(name, str) and name and len(parts) >= 2:
-            parent = parts[-2]
-            if parent != name and parent.lower() not in ("skills", ".claude"):
-                out.append(
-                    self._finding(
-                        "claude.skill.location.dir-name-mismatch",
-                        "error",
-                        f"skill directory {parent!r} does not match skill name {name!r}",
-                        path,
-                        line=key_lines.get("name"),
-                        remediation=f"Rename the directory to {name!r} or fix 'name'",
-                    )
+    def _check_boolean_fields(self, kind, path, data, key_lines, fields):
+        out: List[Finding] = []
+        for field in fields:
+            value = data.get(field)
+            valid = (
+                isinstance(value, bool)
+                or (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value in {0, 1}
                 )
-        return out
-
-    def _validate_agent(self, path, data, key_lines) -> List[Finding]:
-        out = self._check_common(
-            "agent", path, data, key_lines, _AGENT_FIELDS, {"name", "description"}
-        )
-        out += self._check_tools("agent", "tools", path, data, key_lines)
-        color = data.get("color")
-        if isinstance(color, str) and color and color not in _AGENT_COLORS:
-            out.append(
-                self._finding(
-                    "claude.agent.frontmatter.color-value",
-                    "warning",
-                    f"color {color!r} is not a known agent color "
-                    f"({sorted(_AGENT_COLORS)})",
-                    path,
-                    line=key_lines.get("color"),
-                    confidence=0.8,
+                or (
+                    isinstance(value, str)
+                    and value.lower() in {
+                        "true",
+                        "false",
+                        "yes",
+                        "no",
+                        "on",
+                        "off",
+                        "1",
+                        "0",
+                    }
                 )
             )
-        name = data.get("name")
-        stem = _parts(path)[-1].rsplit(".", 1)[0]
-        if isinstance(name, str) and name and stem != name:
+            if value is not None and not valid:
+                out.append(
+                    self._finding(
+                        f"claude.{kind}.frontmatter.{field}-type",
+                        "error",
+                        f"'{field}' must be a boolean",
+                        path,
+                        line=key_lines.get(field),
+                    )
+                )
+        return out
+
+    def _check_string_or_list(self, kind, field, path, data, key_lines):
+        value = data.get(field)
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return []
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return []
+        return [
+            self._finding(
+                f"claude.{kind}.frontmatter.{field}-type",
+                "error",
+                f"'{field}' must be a string or a list of strings",
+                path,
+                line=key_lines.get(field),
+            )
+        ]
+
+    def _tool_names(self, value) -> list[str]:
+        if isinstance(value, str):
+            return [
+                item for item in re.split(r"[\s,]+", value.strip()) if item
+            ]
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, str)]
+        return []
+
+    def _check_tools(self, kind, field, path, data, key_lines):
+        out = self._check_string_or_list(kind, field, path, data, key_lines)
+        if out:
+            return out
+        for tool in self._tool_names(data.get(field)):
+            base = tool.split("(", 1)[0]
+            if base.startswith("mcp__") or base in _KNOWN_TOOLS:
+                continue
             out.append(
                 self._finding(
-                    "claude.agent.location.file-name-mismatch",
+                    f"claude.{kind}.frontmatter.unknown-tool",
                     "warning",
-                    f"agent file {stem!r}.md does not match agent name {name!r}",
+                    f"tool {tool!r} is not in the adapter's built-in tool snapshot",
+                    path,
+                    line=key_lines.get(field),
+                    confidence=0.6,
+                    remediation="Verify the name against the runtime's available tools",
+                )
+            )
+        return out
+
+    def _check_effort(self, kind, path, data, key_lines):
+        effort = data.get("effort")
+        if effort is None:
+            return []
+        if not isinstance(effort, str) or effort not in _EFFORTS:
+            return [
+                self._finding(
+                    f"claude.{kind}.frontmatter.effort-value",
+                    "error",
+                    f"'effort' must be one of {sorted(_EFFORTS)}",
+                    path,
+                    line=key_lines.get("effort"),
+                )
+            ]
+        return []
+
+    def _validate_skill_like(self, kind, path, data, key_lines):
+        out = self._unknown_fields(
+            kind, path, data, key_lines, _SKILL_FIELDS
+        )
+        out += self._require_strings(
+            kind,
+            path,
+            data,
+            key_lines,
+            {
+                "name",
+                "description",
+                "when_to_use",
+                "argument-hint",
+                "model",
+                "context",
+                "agent",
+                "shell",
+                "license",
+                "compatibility",
+            },
+        )
+        out += self._check_boolean_fields(
+            kind,
+            path,
+            data,
+            key_lines,
+            {"disable-model-invocation", "user-invocable", "background"},
+        )
+        for field in ("arguments", "paths"):
+            out += self._check_string_or_list(kind, field, path, data, key_lines)
+        for field in ("allowed-tools", "disallowed-tools"):
+            out += self._check_tools(kind, field, path, data, key_lines)
+        out += self._check_effort(kind, path, data, key_lines)
+
+        name = data.get("name")
+        if isinstance(name, str) and name and not _DISPLAY_NAME_RE.fullmatch(name):
+            out.append(
+                self._finding(
+                    f"claude.{kind}.frontmatter.name-format",
+                    "warning",
+                    "name is not a portable lowercase letters/digits/hyphens identifier",
                     path,
                     line=key_lines.get("name"),
                     confidence=0.9,
-                    remediation=f"Rename the file to {name}.md or fix 'name'",
                 )
             )
-        return out
-
-    def _validate_command(self, path, data, key_lines) -> List[Finding]:
-        out = self._check_common(
-            "command", path, data, key_lines, _COMMAND_FIELDS, set()
+        description = data.get("description")
+        when_to_use = data.get("when_to_use")
+        listing_length = sum(
+            len(value)
+            for value in (description, when_to_use)
+            if isinstance(value, str)
         )
-        out += self._check_tools("command", "allowed-tools", path, data, key_lines)
-        if not data.get("description"):
+        if listing_length > 1536:
             out.append(
                 self._finding(
-                    "claude.command.frontmatter.description-recommended",
+                    f"claude.{kind}.frontmatter.routing-text-truncated",
                     "warning",
-                    "commands should declare a 'description' for /help listings",
+                    f"description plus when_to_use is {listing_length} characters; Claude truncates the listing at 1536",
                     path,
-                    line=2,
-                    confidence=0.9,
+                    line=key_lines.get("description") or key_lines.get("when_to_use"),
                 )
             )
+        if not description:
+            out.append(
+                self._finding(
+                    f"claude.{kind}.frontmatter.description-recommended",
+                    "warning",
+                    "description is recommended so Claude can route the resource reliably",
+                    path,
+                    line=key_lines.get("description", 2),
+                    confidence=0.95,
+                )
+            )
+        context = data.get("context")
+        if context is not None and context != "fork":
+            out.append(
+                self._finding(
+                    f"claude.{kind}.frontmatter.context-value",
+                    "error",
+                    "'context' currently supports only 'fork'",
+                    path,
+                    line=key_lines.get("context"),
+                )
+            )
+        shell = data.get("shell")
+        if shell is not None and shell not in {"bash", "powershell"}:
+            out.append(
+                self._finding(
+                    f"claude.{kind}.frontmatter.shell-value",
+                    "error",
+                    "'shell' must be 'bash' or 'powershell'",
+                    path,
+                    line=key_lines.get("shell"),
+                )
+            )
+        metadata = data.get("metadata")
+        if metadata is not None and not isinstance(metadata, dict):
+            out.append(
+                self._finding(
+                    f"claude.{kind}.frontmatter.metadata-type",
+                    "error",
+                    "'metadata' must be a mapping",
+                    path,
+                    line=key_lines.get("metadata"),
+                )
+            )
+        hooks = data.get("hooks")
+        if hooks is not None:
+            if not isinstance(hooks, dict):
+                out.append(
+                    self._finding(
+                        f"claude.{kind}.frontmatter.hooks-type",
+                        "error",
+                        "'hooks' must be an event mapping",
+                        path,
+                        line=key_lines.get("hooks"),
+                    )
+                )
+            else:
+                out += self._validate_hooks(path, hooks, f"{kind}.hooks")
         return out
 
-    # -- settings.json hooks ----------------------------------------------
+    def _validate_rule(self, path, data, key_lines):
+        out = self._unknown_fields(
+            "rule", path, data, key_lines, _RULE_FIELDS
+        )
+        out += self._check_string_or_list(
+            "rule", "paths", path, data, key_lines
+        )
+        return out
+
+    def _validate_agent(self, path, data, key_lines):
+        out = self._unknown_fields(
+            "agent", path, data, key_lines, _AGENT_FIELDS
+        )
+        for field in ("name", "description"):
+            value = data.get(field)
+            if not isinstance(value, str) or not value.strip():
+                out.append(
+                    self._finding(
+                        f"claude.agent.frontmatter.{field}-required",
+                        "error",
+                        f"'{field}' is required and must be a non-empty string",
+                        path,
+                        line=key_lines.get(field, 2),
+                    )
+                )
+        out += self._require_strings(
+            "agent",
+            path,
+            data,
+            key_lines,
+            {"model", "permissionMode", "memory", "effort", "isolation", "color", "initialPrompt"},
+        )
+        out += self._check_boolean_fields(
+            "agent", path, data, key_lines, {"background"}
+        )
+        for field in ("tools", "disallowedTools"):
+            out += self._check_tools("agent", field, path, data, key_lines)
+        skills = data.get("skills")
+        if skills is not None and (
+            not isinstance(skills, list)
+            or not all(isinstance(item, str) for item in skills)
+        ):
+            out.append(
+                self._finding(
+                    "claude.agent.frontmatter.skills-type",
+                    "error",
+                    "'skills' must be a list of skill names",
+                    path,
+                    line=key_lines.get("skills"),
+                )
+            )
+        out += self._check_effort("agent", path, data, key_lines)
+
+        name = data.get("name")
+        if isinstance(name, str) and name and not _AGENT_NAME_RE.fullmatch(name):
+            out.append(
+                self._finding(
+                    "claude.agent.frontmatter.name-format",
+                    "error",
+                    "name must contain lowercase letters and single hyphens only",
+                    path,
+                    line=key_lines.get("name"),
+                )
+            )
+        permission_mode = data.get("permissionMode")
+        if (
+            permission_mode is not None
+            and permission_mode not in _PERMISSION_MODES
+        ):
+            out.append(
+                self._finding(
+                    "claude.agent.frontmatter.permissionMode-value",
+                    "error",
+                    f"'permissionMode' must be one of {sorted(_PERMISSION_MODES)}",
+                    path,
+                    line=key_lines.get("permissionMode"),
+                )
+            )
+        max_turns = data.get("maxTurns")
+        if max_turns is not None and (
+            isinstance(max_turns, bool)
+            or not isinstance(max_turns, int)
+            or max_turns < 1
+        ):
+            out.append(
+                self._finding(
+                    "claude.agent.frontmatter.maxTurns-value",
+                    "error",
+                    "'maxTurns' must be a positive integer",
+                    path,
+                    line=key_lines.get("maxTurns"),
+                )
+            )
+        memory = data.get("memory")
+        if memory is not None and memory not in {"user", "project", "local"}:
+            out.append(
+                self._finding(
+                    "claude.agent.frontmatter.memory-value",
+                    "error",
+                    "'memory' must be 'user', 'project', or 'local'",
+                    path,
+                    line=key_lines.get("memory"),
+                )
+            )
+        isolation = data.get("isolation")
+        if isolation is not None and isolation != "worktree":
+            out.append(
+                self._finding(
+                    "claude.agent.frontmatter.isolation-value",
+                    "error",
+                    "'isolation' currently supports only 'worktree'",
+                    path,
+                    line=key_lines.get("isolation"),
+                )
+            )
+        color = data.get("color")
+        if color is not None and color not in _AGENT_COLORS:
+            out.append(
+                self._finding(
+                    "claude.agent.frontmatter.color-value",
+                    "error",
+                    f"'color' must be one of {sorted(_AGENT_COLORS)}",
+                    path,
+                    line=key_lines.get("color"),
+                )
+            )
+        mcp_servers = data.get("mcpServers")
+        if mcp_servers is not None:
+            if not isinstance(mcp_servers, list):
+                out.append(
+                    self._finding(
+                        "claude.agent.frontmatter.mcpServers-type",
+                        "error",
+                        "'mcpServers' must be a list of server names or inline definitions",
+                        path,
+                        line=key_lines.get("mcpServers"),
+                    )
+                )
+            else:
+                malformed = [
+                    entry
+                    for entry in mcp_servers
+                    if not (
+                        isinstance(entry, str)
+                        or (
+                            isinstance(entry, dict)
+                            and len(entry) == 1
+                            and all(
+                                isinstance(key, str)
+                                and isinstance(value, dict)
+                                for key, value in entry.items()
+                            )
+                        )
+                    )
+                ]
+                if malformed:
+                    out.append(
+                        self._finding(
+                            "claude.agent.frontmatter.mcpServers-entry",
+                            "error",
+                            "each mcpServers entry must be a server name or a single-key inline definition",
+                            path,
+                            line=key_lines.get("mcpServers"),
+                        )
+                    )
+        hooks = data.get("hooks")
+        if hooks is not None:
+            if not isinstance(hooks, dict):
+                out.append(
+                    self._finding(
+                        "claude.agent.frontmatter.hooks-type",
+                        "error",
+                        "'hooks' must be an event mapping",
+                        path,
+                        line=key_lines.get("hooks"),
+                    )
+                )
+            else:
+                out += self._validate_hooks(path, hooks, "agent.hooks")
+        return out
+
+    def _validate_hooks(self, path: str, hooks: dict, prefix: str):
+        out: List[Finding] = []
+        for event in sorted(hooks, key=str):
+            if event not in _HOOK_EVENTS:
+                out.append(
+                    self._finding(
+                        "claude.hooks.unknown-event",
+                        "error",
+                        f"unknown hook event {event!r}",
+                        path,
+                        remediation=f"Use one of {sorted(_HOOK_EVENTS)}",
+                    )
+                )
+                continue
+            matchers = hooks[event]
+            if not isinstance(matchers, list):
+                out.append(
+                    self._finding(
+                        "claude.hooks.event-type",
+                        "error",
+                        f"{prefix}[{event!r}] must be a list of matcher objects",
+                        path,
+                    )
+                )
+                continue
+            for index, matcher in enumerate(matchers):
+                where = f"{prefix}[{event!r}][{index}]"
+                entries = (
+                    matcher.get("hooks") if isinstance(matcher, dict) else None
+                )
+                if not isinstance(entries, list):
+                    out.append(
+                        self._finding(
+                            "claude.hooks.matcher-shape",
+                            "error",
+                            f"{where} must contain a 'hooks' list",
+                            path,
+                        )
+                    )
+                    continue
+                for entry_index, entry in enumerate(entries):
+                    entry_where = f"{where}.hooks[{entry_index}]"
+                    if not isinstance(entry, dict):
+                        out.append(
+                            self._finding(
+                                "claude.hooks.entry-shape",
+                                "error",
+                                f"{entry_where} must be an object",
+                                path,
+                            )
+                        )
+                        continue
+                    hook_type = entry.get("type")
+                    if hook_type not in _HOOK_TYPES:
+                        out.append(
+                            self._finding(
+                                "claude.hooks.entry-type",
+                                "error",
+                                f"{entry_where}.type must be one of {sorted(_HOOK_TYPES)}",
+                                path,
+                            )
+                        )
+                        continue
+                    required = {
+                        "command": ("command",),
+                        "http": ("url",),
+                        "prompt": ("prompt",),
+                        "agent": ("prompt",),
+                        "mcp_tool": ("server", "tool"),
+                    }[hook_type]
+                    missing = [
+                        field
+                        for field in required
+                        if not (
+                            isinstance(entry.get(field), str)
+                            and entry[field].strip()
+                        )
+                    ]
+                    if missing:
+                        joined = " and ".join(repr(field) for field in missing)
+                        out.append(
+                            self._finding(
+                                f"claude.hooks.{hook_type}-required",
+                                "error",
+                                f"{entry_where} requires non-empty {joined} field(s)",
+                                path,
+                            )
+                        )
+        return out
 
     def validate_settings(self, path: str, text: str) -> List[Finding]:
-        out: List[Finding] = []
         try:
-            data = json.loads(text)
+            data = loads_strict(text)
+        except DuplicateKeyError as exc:
+            return [
+                self._finding(
+                    "claude.settings.json-invalid",
+                    "error",
+                    f"settings file is not valid JSON: {exc}",
+                    path,
+                    line=1,
+                )
+            ]
         except json.JSONDecodeError as exc:
             return [
                 self._finding(
@@ -350,76 +802,26 @@ class ClaudeCodeAdapter:
                     line=exc.lineno,
                 )
             ]
+        if not isinstance(data, dict):
+            return [
+                self._finding(
+                    "claude.settings.root-type",
+                    "error",
+                    f"settings root must be an object, got {type(data).__name__}",
+                    path,
+                    line=1,
+                )
+            ]
         hooks = data.get("hooks")
         if hooks is None:
-            return out
+            return []
         if not isinstance(hooks, dict):
             return [
                 self._finding(
                     "claude.settings.hooks.type",
                     "error",
-                    f"'hooks' must be an object of event -> matcher list, "
-                    f"got {type(hooks).__name__}",
+                    f"'hooks' must be an event mapping, got {type(hooks).__name__}",
                     path,
                 )
             ]
-        for event in sorted(hooks):
-            if event not in _HOOK_EVENTS:
-                out.append(
-                    self._finding(
-                        "claude.settings.hooks.unknown-event",
-                        "error",
-                        f"unknown hook event {event!r}",
-                        path,
-                        remediation=f"Use one of: {sorted(_HOOK_EVENTS)}",
-                    )
-                )
-                continue
-            matchers = hooks[event]
-            if not isinstance(matchers, list):
-                out.append(
-                    self._finding(
-                        "claude.settings.hooks.event-type",
-                        "error",
-                        f"hooks[{event!r}] must be a list of matcher objects",
-                        path,
-                    )
-                )
-                continue
-            for i, matcher in enumerate(matchers):
-                entries = (
-                    matcher.get("hooks") if isinstance(matcher, dict) else None
-                )
-                if not isinstance(entries, list):
-                    out.append(
-                        self._finding(
-                            "claude.settings.hooks.matcher-shape",
-                            "error",
-                            f"hooks[{event!r}][{i}] must contain a 'hooks' list",
-                            path,
-                        )
-                    )
-                    continue
-                for j, entry in enumerate(entries):
-                    where = f"hooks[{event!r}][{i}].hooks[{j}]"
-                    if not isinstance(entry, dict) or entry.get("type") != "command":
-                        out.append(
-                            self._finding(
-                                "claude.settings.hooks.entry-type",
-                                "error",
-                                f"{where} must be an object with type 'command'",
-                                path,
-                            )
-                        )
-                        continue
-                    command = entry.get("command")
-                    if not isinstance(command, str) or not command.strip():
-                        out.append(
-                            self._finding(
-                                "claude.settings.hooks.command-required",
-                                "error",
-                                f"{where} is missing a non-empty 'command'",
-                                path,
-                            )
-                        )
-        return sort_findings(out)
+        return sort_findings(self._validate_hooks(path, hooks, "hooks"))

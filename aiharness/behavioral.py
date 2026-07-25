@@ -72,6 +72,35 @@ def run_behavioral_eval(
     """Evaluate a change behaviorally over a fixed task set."""
     if not tasks:
         raise ValueError("behavioral evaluation requires at least one task")
+    if not isinstance(provenance, dict) or not provenance:
+        raise ValueError(
+            "behavioral provenance is required and must include provider, model, "
+            "settings, and evaluation_version"
+        )
+    required = {"provider", "model", "settings", "evaluation_version"}
+    missing = sorted(required - set(provenance))
+    if missing:
+        raise ValueError(
+            f"behavioral provenance is missing required key(s) {missing}"
+        )
+    for field_name in ("provider", "model", "evaluation_version"):
+        if (
+            not isinstance(provenance[field_name], str)
+            or not provenance[field_name]
+        ):
+            raise ValueError(
+                f"behavioral provenance {field_name!r} must be a non-empty string"
+            )
+    if not isinstance(provenance["settings"], dict):
+        raise ValueError("behavioral provenance 'settings' must be an object")
+    try:
+        canonical_provenance = json.loads(
+            json.dumps(provenance, sort_keys=True, allow_nan=False)
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "behavioral provenance must be JSON-serializable"
+        ) from exc
     task_results = []
     wins = losses = ties = 0
     for task in tasks:
@@ -114,7 +143,7 @@ def run_behavioral_eval(
         "losses": losses,
         "ties": ties,
         "tasks": task_results,
-        "provenance": dict(provenance or {}),
+        "provenance": canonical_provenance,
         "analysis_type": "behavioral",
     }
     if artifacts_path is not None:

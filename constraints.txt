@@ -1,7 +1,10 @@
 # Locked versions for CI reproducibility (pip install -c constraints.txt).
-# The runtime package has zero dependencies; these pin the dev/build chain.
+# Runtime, development, and build dependencies pinned for reproducible CI.
 pytest==9.1.1
 pytest-cov==7.1.0
 coverage==7.15.2
 ruff==0.15.8
 build==1.5.0
+setuptools==83.0.0
+PyYAML==6.0.3
+regex==2026.7.19

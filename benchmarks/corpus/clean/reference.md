@@ -17,3 +17,4 @@ Creates a widget. See [error format](#error-format) for failure responses.
 ## Error Format
 
 Errors return a JSON object with a message field and a numeric code.
+

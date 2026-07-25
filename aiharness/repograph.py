@@ -8,8 +8,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
+from aiharness.detect import ResourceType, load_resource
 from aiharness.findings import Finding, sort_findings
 from aiharness.metrics import token_estimate, words_of
+from aiharness.offload import (
+    validate_hook_script_references,
+    validate_script_references,
+)
 from aiharness.textregions import operative_prose
 
 _LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
@@ -163,6 +168,21 @@ def analyze_repository(
         path for path in all_files
         if any(fnmatch.fnmatch(path, pattern) for pattern in resource_globs)
     ]
+
+    # Repository analysis is the full-tree gate that still runs when only a
+    # helper script changes. Validate concrete script declarations from every
+    # discovered resource so script-only changes cannot bypass CI.
+    for source in nodes:
+        try:
+            resource = load_resource(str(root / source))
+        except (UnicodeDecodeError, OSError):
+            continue
+        resource.path = source
+        if resource.type is ResourceType.CONFIG:
+            findings.extend(validate_hook_script_references(resource))
+        else:
+            findings.extend(validate_script_references(resource))
+
     heading_cache: Dict[str, Set[str]] = {}
 
     def headings_of(rel: str) -> Set[str]:

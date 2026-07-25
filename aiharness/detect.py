@@ -18,6 +18,7 @@ class ResourceType(str, enum.Enum):
     SKILL = "skill"
     PROMPT = "prompt"
     REFERENCE = "reference"
+    CONFIG = "config"
 
 
 @dataclass
@@ -42,6 +43,12 @@ def detect_type(path: str, text: str) -> ResourceType:
     dirs = parts[:-1]
     fm_text, body = split_frontmatter(text)
 
+    if name in ("settings.json", "settings.local.json") and ".claude" in dirs:
+        return ResourceType.CONFIG
+    if name in ("agents.md", "agents.override.md", "claude.md"):
+        return ResourceType.PROMPT
+    if ".claude" in dirs and "rules" in dirs and name.endswith(".md"):
+        return ResourceType.PROMPT
     if name in ("skill.md", "skill.yaml"):
         return ResourceType.SKILL
     for directory in reversed(dirs):
