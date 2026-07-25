@@ -68,6 +68,7 @@ class Comparison:
     critical_regressions: List[str] = field(default_factory=list)
     resolved_criticals: List[str] = field(default_factory=list)
     uncapped_delta: float = 0.0
+    unsuppressed_delta: float = 0.0
     comparable: bool = True
 
     def as_dict(self) -> dict:
@@ -75,6 +76,7 @@ class Comparison:
             "verdict": self.verdict.value,
             "total_delta": round(self.total_delta, 4),
             "uncapped_delta": round(self.uncapped_delta, 4),
+            "unsuppressed_delta": round(self.unsuppressed_delta, 4),
             "comparable": self.comparable,
             "resolved_criticals": list(self.resolved_criticals),
             "baseline": self.baseline.as_dict(),
@@ -127,11 +129,21 @@ def compare_scorecards(
     resolved_criticals = sorted(baseline_criticals - candidate_criticals)
 
     total_delta = candidate.total - baseline.total
-    # Direction reads the uncapped totals: ``total`` saturates at the
-    # catastrophic cap, so an unfixed catastrophic metric would other-
-    # wise flatten every other movement to a delta of zero and report a
-    # genuine improvement as neutral.
+    # ``total`` saturates at the catastrophic cap, so an unfixed
+    # catastrophic metric would flatten every other movement to a delta of
+    # zero and report a genuine improvement as neutral.
     uncapped_delta = candidate.uncapped_total - baseline.uncapped_total
+    # Direction reads the *unsuppressed* uncapped totals. Suppression
+    # removes a metric from the weighted mean, which raises the mean
+    # whenever the suppressed metric scored below average — so a change
+    # whose only edit is adding suppression comments would otherwise
+    # report itself as an improvement, and an agent optimizing against
+    # this harness would learn to write suppressions instead of better
+    # instructions. Suppression still governs the reported score and the
+    # policy gate; it is simply invisible to the movement signal.
+    unsuppressed_delta = (
+        candidate.unsuppressed_total - baseline.unsuppressed_total
+    )
 
     # Two revisions classified as different resource types were scored
     # against different weight profiles and budgets, so the delta between
@@ -140,9 +152,9 @@ def compare_scorecards(
 
     if critical_regressions:
         verdict = Verdict.DEGRADED
-    elif uncapped_delta >= neutral_band:
+    elif unsuppressed_delta >= neutral_band:
         verdict = Verdict.IMPROVED
-    elif uncapped_delta <= -neutral_band:
+    elif unsuppressed_delta <= -neutral_band:
         verdict = Verdict.DEGRADED
     elif improvements and regressions:
         verdict = Verdict.MIXED
@@ -162,6 +174,7 @@ def compare_scorecards(
         critical_regressions=critical_regressions,
         resolved_criticals=resolved_criticals,
         uncapped_delta=uncapped_delta,
+        unsuppressed_delta=unsuppressed_delta,
         comparable=comparable,
     )
 

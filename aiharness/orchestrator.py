@@ -70,6 +70,34 @@ def _align_context(baseline: Resource, candidate: Resource) -> dict:
     }
 
 
+def _finding_identity(finding: Finding) -> Tuple[str, str]:
+    """Identity used to diff findings between two revisions.
+
+    The rule id alone is too coarse: a baseline that already references
+    one missing script would mask a *second* missing script the change
+    adds, because both carry the same rule id. Including the message
+    distinguishes them. The cost is that swapping one broken reference
+    for another reports both an introduction and a resolution, which is
+    the safe direction to err in for a merge gate — and the report lists
+    both so a reviewer can see exactly what happened.
+    """
+    return (finding.rule_id, finding.message)
+
+
+def _introduced_findings(
+    before: List[Finding], after: List[Finding]
+) -> List[Finding]:
+    """Findings present in ``after`` that ``before`` did not have."""
+    known = {_finding_identity(finding) for finding in before}
+    return [
+        finding for finding in after if _finding_identity(finding) not in known
+    ]
+
+
+def _rule_ids(findings) -> List[str]:
+    return sorted({finding.rule_id for finding in findings})
+
+
 def structured_findings(resource: Resource) -> Tuple[dict, List[Finding]]:
     """Provider schema validation plus script/offloading analysis, with
     inline suppressions applied to suppressible findings."""
@@ -128,7 +156,7 @@ def review_resource(
         policy_failures.append(
             f"{len(card.critical_failures)} critical validity failure(s)"
         )
-    if card.total < min_score:
+    if card.scored and card.total < min_score:
         policy_failures.append(
             f"score {card.total:.1f} is below floor {min_score:.1f}"
         )
@@ -185,6 +213,9 @@ def evaluate_change(
     Gates, in precedence order (all force a 'degraded' verdict):
     - ``schema_failure`` — the candidate introduces provider schema
       errors the baseline did not have;
+    - ``repository_failure`` — the candidate introduces repository errors
+      (missing/escaping scripts, broken targets) the baseline did not
+      have;
     - ``critical_failure`` — the candidate introduces a critical
       validity failure;
     - ``policy_failure`` — the candidate violates an absolute policy
@@ -204,39 +235,42 @@ def evaluate_change(
     context = _align_context(baseline, candidate)
     comp = compare_resources(baseline, candidate, neutral_band=neutral_band)
 
-    # The regression-specific schema gate compares provider errors because an
-    # in-memory baseline cannot reproduce repository context. Absolute policy,
-    # however, must still reject every current candidate validation error,
-    # including missing, malformed, or escaping scripts.
+    # Both revisions are analyzed in the same repository context (see
+    # ``_align_context``), so authoritative findings can be compared
+    # differentially across *every* layer rather than schema alone. An
+    # error the candidate has and the baseline does not is something this
+    # change introduced, and it moves the direction. Absolute policy
+    # separately rejects every current candidate error, whether or not the
+    # baseline had it too.
     provider_info, candidate_findings = structured_findings(candidate)
     _, baseline_findings = structured_findings(baseline)
-    baseline_error_ids = {
-        f.rule_id for f in errors_in(baseline_findings) if f.analysis_type == "schema"
-    }
-    candidate_schema_errors = [
-        f
-        for f in errors_in(candidate_findings)
-        if f.analysis_type == "schema"
-    ]
     candidate_validation_errors = errors_in(candidate_findings)
+    baseline_validation_errors = errors_in(baseline_findings)
+    candidate_schema_errors = [
+        finding
+        for finding in candidate_validation_errors
+        if finding.analysis_type == "schema"
+    ]
     candidate_repository_errors = [
         finding
         for finding in candidate_validation_errors
         if finding.analysis_type != "schema"
     ]
-    schema_regressions = sorted(
-        {
-            f.rule_id
-            for f in candidate_schema_errors
-            if f.analysis_type == "schema" and f.rule_id not in baseline_error_ids
-        }
-    )
 
-    baseline_validation_ids = {f.rule_id for f in errors_in(baseline_findings)}
-    resolved_validation_errors = sorted(
-        baseline_validation_ids
-        - {finding.rule_id for finding in errors_in(candidate_findings)}
+    introduced = _introduced_findings(
+        baseline_validation_errors, candidate_validation_errors
     )
+    resolved = _introduced_findings(
+        candidate_validation_errors, baseline_validation_errors
+    )
+    schema_regressions = _rule_ids(
+        f for f in introduced if f.analysis_type == "schema"
+    )
+    repository_regressions = _rule_ids(
+        f for f in introduced if f.analysis_type != "schema"
+    )
+    introduced_validation_errors = _rule_ids(introduced)
+    resolved_validation_errors = _rule_ids(resolved)
 
     checks = run_expectation_checks(candidate, spec) if spec else []
     direction = comp.verdict.value
@@ -251,18 +285,31 @@ def evaluate_change(
         policy_failures.append(
             f"{len(comp.candidate.critical_failures)} critical validity failure(s)"
         )
-    if comp.candidate.total < min_score:
+    if comp.candidate.scored and comp.candidate.total < min_score:
         policy_failures.append(
             f"candidate score {comp.candidate.total:.1f} is below floor {min_score:.1f}"
         )
     if schema_regressions:
-        # A schema error the baseline did not have is a real regression,
-        # so it moves the direction as well as failing the gate.
+        # An authoritative error the baseline did not have is a real
+        # regression, so it moves the direction as well as failing the
+        # gate — otherwise a change that adds a broken reference reads as
+        # 'neutral' and only trips the same absolute gate a pre-existing
+        # defect would, leaving an orchestrator unable to tell the two
+        # apart.
         direction = "degraded"
         verdict = "degraded"
         gate = "schema_failure"
+    elif repository_regressions:
+        direction = "degraded"
+        verdict = "degraded"
+        gate = "repository_failure"
     elif comp.critical_regressions:
         gate = "critical_failure"
+    elif resolved_validation_errors and direction == "neutral":
+        # Repairing an authoritative defect is an improvement even when no
+        # heuristic metric moved.
+        direction = "improved"
+        verdict = "improved"
     if policy_failures:
         verdict = "degraded"
         gate = gate or "policy_failure"
@@ -276,6 +323,8 @@ def evaluate_change(
     payload["gate"] = gate
     payload["analysis_context"] = context
     payload["resolved_validation_errors"] = resolved_validation_errors
+    payload["introduced_validation_errors"] = introduced_validation_errors
+    payload["repository_regressions"] = repository_regressions
     payload["provider"] = provider_info
     payload["findings"] = [f.as_dict() for f in candidate_findings]
     payload["validation_errors"] = [

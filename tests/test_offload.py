@@ -51,35 +51,75 @@ class TestScriptValidation:
             "offload.script.missing",
         }
 
-    def test_changed_resource_with_missing_script_fails_absolute_policy(
+    FRONTMATTER = (
+        "---\n"
+        "name: deploy\n"
+        "description: Validate release manifests and report exact failures.\n"
+        "---\n"
+    )
+    BODY = (
+        "Validate every release manifest. Stop on failure and report "
+        "the exact diagnostic evidence.\n"
+    )
+    BROKEN_BODY = (
+        "Run `scripts/gone.sh` to validate every release manifest. "
+        "Stop on failure and report the exact diagnostic evidence.\n"
+    )
+
+    def test_change_that_introduces_a_missing_script_degrades_direction(
         self, tmp_path
     ):
-        frontmatter = (
-            "---\n"
-            "name: deploy\n"
-            "description: Validate release manifests and report exact failures.\n"
-            "---\n"
-        )
-        resource = make_skill(
-            tmp_path,
-            frontmatter
-            + "Run `scripts/gone.sh` to validate every release manifest. "
-            "Stop on failure and report the exact diagnostic evidence.\n",
-        )
+        """A change that adds a broken reference made the resource worse.
+
+        Reporting it only through the absolute policy gate would make it
+        indistinguishable from a defect the change inherited.
+        """
+        resource = make_skill(tmp_path, self.FRONTMATTER + self.BROKEN_BODY)
         result = evaluate_change(
-            baseline_text=(
-                frontmatter
-                + "Validate every release manifest. Stop on failure and report "
-                "the exact diagnostic evidence.\n"
-            ),
+            baseline_text=self.FRONTMATTER + self.BODY,
             candidate_path=resource.path,
             name="skills/deploy/SKILL.md",
             min_score=0,
         )
+        assert result["direction"] == "degraded"
         assert result["verdict"] == "degraded"
-        assert result["gate"] == "policy_failure"
+        assert result["gate"] == "repository_failure"
         assert result["schema_errors"] == []
         assert result["repository_errors"] == ["offload.script.missing"]
+        assert result["introduced_validation_errors"] == ["offload.script.missing"]
+        assert result["repository_regressions"] == ["offload.script.missing"]
+
+    def test_pre_existing_missing_script_is_not_blamed_on_the_change(
+        self, tmp_path
+    ):
+        """The same defect on both sides fails the absolute gate but is
+        not movement: the change did not introduce it."""
+        resource = make_skill(tmp_path, self.FRONTMATTER + self.BROKEN_BODY)
+        result = evaluate_change(
+            baseline_text=self.FRONTMATTER + self.BROKEN_BODY,
+            candidate_path=resource.path,
+            name="skills/deploy/SKILL.md",
+            min_score=0,
+        )
+        assert result["direction"] == "neutral"
+        assert result["verdict"] == "degraded"
+        assert result["gate"] == "policy_failure"
+        assert result["introduced_validation_errors"] == []
+        assert result["repository_errors"] == ["offload.script.missing"]
+
+    def test_change_that_repairs_a_missing_script_reads_as_improved(
+        self, tmp_path
+    ):
+        resource = make_skill(tmp_path, self.FRONTMATTER + self.BODY)
+        result = evaluate_change(
+            baseline_text=self.FRONTMATTER + self.BROKEN_BODY,
+            candidate_path=resource.path,
+            name="skills/deploy/SKILL.md",
+            min_score=0,
+        )
+        assert result["direction"] == "improved"
+        assert result["resolved_validation_errors"] == ["offload.script.missing"]
+        assert result["introduced_validation_errors"] == []
 
     def test_shell_syntax_error_detected(self, tmp_path):
         bad = "#!/usr/bin/env bash\nif [ true; then echo hi\n"

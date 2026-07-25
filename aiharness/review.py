@@ -58,13 +58,22 @@ def render_review(
     provider_label = "generic"
     if provider and provider.get("name") != "generic":
         provider_label = f"{provider['standard']} ({provider['kind']})"
+    # A resource type with no weighted metrics was never scored. Printing
+    # "100.0 / 100 (grade A)" for it reads as a perfect result rather than
+    # an absent one, and a reader has no way to tell the difference.
+    score_line = (
+        f"**Score:** {card.total:.1f} / 100 (grade {card.grade})  "
+        if card.scored
+        else "**Score:** not scored — no lint metric applies to this resource type; "
+        "it is governed by schema and repository validation only  "
+    )
     lines = [
         "# AI Resource Review",
         "",
         f"**Resource:** `{card.path}`  ",
         f"**Type:** {card.resource_type}  ",
         f"**Provider:** {provider_label}  ",
-        f"**Score:** {card.total:.1f} / 100 (grade {card.grade})  ",
+        score_line,
         f"**Validity:** {validity}  ",
         f"**Size:** ~{card.token_estimate} tokens (chars/4 approximation), "
         f"{card.word_count} words",
@@ -159,6 +168,15 @@ def render_comparison(
             f"**Uncapped total:** {comp.baseline.uncapped_total:.1f} → "
             f"{comp.candidate.uncapped_total:.1f} ({comp.uncapped_delta:+.1f}) "
             "— the reported total is held at the catastrophic cap"
+        )
+    if abs(comp.unsuppressed_delta - comp.uncapped_delta) >= 0.05:
+        # The reported total moved for a reason other than the text: a
+        # suppression removed a metric from the weighted mean. Say so,
+        # rather than letting the reader read it as improved writing.
+        lines.append(
+            f"**Measured movement:** {comp.unsuppressed_delta:+.1f} before "
+            "suppression — the direction is measured with suppressions "
+            "ignored, so a suppression cannot register as an improvement"
         )
     if not comp.comparable:
         lines.append(

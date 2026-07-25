@@ -313,15 +313,39 @@ def policy_for_path(config: HarnessConfig, path: str) -> dict:
     return base
 
 
+def _pattern_specificity(pattern: str) -> tuple:
+    """Rank a glob so the most specific match wins.
+
+    Selecting the alphabetically first match lets a broad catch-all
+    silently outrank a narrow rule: ``**/*.md`` sorts before
+    ``agents/*.md``, so adding a permissive project-wide pattern would
+    quietly downgrade the policy on files that have a stricter rule of
+    their own. Gates must not weaken as a side effect of adding an
+    unrelated pattern.
+
+    Specificity is ordered by: fewer wildcards first, then more literal
+    (non-wildcard) characters, then more path segments, then the pattern
+    text — so the result is total and deterministic.
+    """
+    wildcards = pattern.count("*") + pattern.count("?") + pattern.count("[")
+    literals = sum(1 for ch in pattern if ch not in "*?[]")
+    segments = pattern.count("/")
+    return (wildcards, -literals, -segments, pattern)
+
+
 def spec_for_path(config: HarnessConfig, path: str) -> Optional[dict]:
     """Resolve the expectation spec for a path: exact key first, then the
-    first matching glob key in sorted order (deterministic)."""
+    most specific matching glob (ties broken deterministically)."""
     if path in config.resources:
         return config.resources[path]
-    for pattern in sorted(config.resources):
-        if fnmatch.fnmatch(path, pattern):
-            return config.resources[pattern]
-    return None
+    matches = [
+        pattern
+        for pattern in config.resources
+        if fnmatch.fnmatch(path, pattern)
+    ]
+    if not matches:
+        return None
+    return config.resources[min(matches, key=_pattern_specificity)]
 
 
 def _check(check_id: str, passed: bool, ok_msg: str, fail_msg: str) -> CheckResult:
