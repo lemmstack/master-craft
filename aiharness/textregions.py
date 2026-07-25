@@ -2,14 +2,13 @@
 
 All prose-oriented analyzers must agree on what is operative instruction text.
 Fenced code, inline code, block quotes, HTML comments, and example/template
-sections are removed by default.  This prevents documentation snippets from
+sections are removed by default. This prevents documentation snippets from
 being treated as executable links, script declarations, or placeholders.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Iterable
 
 _FENCE_RE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 _INLINE_RE = re.compile(r"`[^`\n]*`")
@@ -56,9 +55,11 @@ def operative_prose(
     strip_quotes: bool = True,
 ) -> str:
     """Return only prose that can reasonably act as an instruction."""
-    prose = _FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    prose = _FENCE_RE.sub(lambda match: "\n" * match.group(0).count("\n"), text)
     prose = _INLINE_RE.sub("", prose)
-    prose = _COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), prose)
+    prose = _COMMENT_RE.sub(
+        lambda match: "\n" * match.group(0).count("\n"), prose
+    )
     if strip_examples:
         prose = _strip_example_sections(prose)
     if strip_quotes:
@@ -80,4 +81,10 @@ def instruction_lines(text: str) -> list[str]:
 
 
 def contains_script_reference(text: str) -> bool:
-    return bool(re.search(r"(?:^|[\s(])(?:\./|scripts/|hooks/|bin/)?[\w./-]+\.(?:sh|bash|py)(?:$|[\s)])", operative_prose(text), re.MULTILINE))
+    return bool(
+        re.search(
+            r"(?:^|[\s(])(?:\./|scripts/|hooks/|bin/)?[\w./-]+\.(?:sh|bash|py)(?:$|[\s)])",
+            operative_prose(text),
+            re.MULTILINE,
+        )
+    )
