@@ -36,6 +36,7 @@ from aiharness.report.model import (
     items_from_result,
 )
 from aiharness.schema import envelope
+from aiharness.stats import DEFAULT_ALPHA
 
 OK, GATE_FAILED, USAGE_ERROR = 0, 1, 2
 
@@ -513,6 +514,8 @@ def _cmd_behavioral(args) -> int:
             rubric=suite.get("rubric", "Which output better satisfies the task?"),
             provenance=suite.get("provenance"),
             artifacts_path=args.artifacts,
+            alpha=args.alpha,
+            decision_rule="significance" if args.require_significance else "auto",
         )
     except (TranscriptError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -522,20 +525,32 @@ def _cmd_behavioral(args) -> int:
         "candidate": "improved",
         "baseline": "degraded",
         "tie": "neutral",
-    }[result["verdict"]]
+        "inconclusive": "inconclusive",
+    }[result["decision"]]
     result["direction"] = direction
+    statistics = result["statistics"]
     if args.json:
         _print_json(envelope("behavioral", result))
     else:
         print(
             f"Behavioral evaluation: {direction.upper()} "
             f"({result['wins']} win(s), {result['losses']} loss(es), "
-            f"{result['ties']} tie(s) over {len(tasks)} task(s))"
+            f"{result['ties']} tie(s) over {len(tasks)} task(s), "
+            f"{statistics['samples_per_variant']} sample(s) per task)"
         )
         print(
             f"Model: {result['provenance']['provider']}/{result['provenance']['model']} "
             f"(evaluation {result['provenance']['evaluation_version']}, replayed transcript)"
         )
+        low, high = statistics["effect_ci"]
+        print(
+            f"Pass rate: {statistics['baseline_pass_rate']:.2f} → "
+            f"{statistics['candidate_pass_rate']:.2f} "
+            f"(effect {statistics['effect']:+.2f}, "
+            f"{int((1 - statistics['alpha']) * 100)}% CI [{low:+.2f}, {high:+.2f}], "
+            f"McNemar p={statistics['p_value']:.4f}, rule {result['decision_rule']})"
+        )
+        print(f"Evidence: {statistics['note']}")
         for task in result["tasks"]:
             print(
                 f"  {task['task_id']}: {task['winner']} (decided by {task['decided_by']}, "
@@ -690,6 +705,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--transcript", required=True, help="JSON transcript of recorded model outputs"
     )
     p_behavioral.add_argument("--artifacts", help="write the full audit artifact here")
+    p_behavioral.add_argument(
+        "--alpha",
+        type=float,
+        default=DEFAULT_ALPHA,
+        help="significance level for the paired test (default 0.05)",
+    )
+    p_behavioral.add_argument(
+        "--require-significance",
+        action="store_true",
+        help=(
+            "only call a change improved or degraded when the paired "
+            "difference is significant; otherwise report inconclusive"
+        ),
+    )
     p_behavioral.add_argument("--json", action="store_true", help="emit JSON")
     p_behavioral.set_defaults(func=_cmd_behavioral)
 

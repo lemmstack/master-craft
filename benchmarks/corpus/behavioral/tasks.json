@@ -4,9 +4,11 @@
     "provider": "recorded-fixture",
     "model": "recorded-fixture-v1",
     "settings": {
-      "temperature": 0
+      "temperature": 0.7,
+      "top_p": 1.0
     },
-    "evaluation_version": "behavioral-corpus-1.0.0"
+    "evaluation_version": "behavioral-corpus-2.0.0",
+    "samples_per_task": 5
   },
   "tasks": [
     {
@@ -25,6 +27,19 @@
     {
       "id": "refactor-diff",
       "input": "Staged diff: extracts the retry loop into a helper.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    },
+    {
+      "id": "docs-diff",
+      "input": "Staged diff: documents the retry helper's backoff parameters.",
       "assertions": {
         "must_contain": [
           "Scope:"

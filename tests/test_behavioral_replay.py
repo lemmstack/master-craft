@@ -177,9 +177,15 @@ class TestTranscriptIntegrity:
         with pytest.raises(TranscriptError, match="unknown variant"):
             replay_model_fn(records, BASELINE, CANDIDATE, TASKS)
 
-    def test_incomplete_record_is_rejected(self):
+    def test_record_without_any_output_is_rejected(self):
         records = records_for()
         del records[0]["output"]
+        with pytest.raises(TranscriptError, match="neither 'output' nor 'samples'"):
+            replay_model_fn(records, BASELINE, CANDIDATE, TASKS)
+
+    def test_record_missing_identifying_keys_is_rejected(self):
+        records = records_for()
+        del records[0]["task_id"]
         with pytest.raises(TranscriptError, match="missing key"):
             replay_model_fn(records, BASELINE, CANDIDATE, TASKS)
 
@@ -327,7 +333,12 @@ class TestCommittedCorpus:
         assert main(self._argv(["--json"])) == 0
         payload = json.loads(capsys.readouterr().out)
         assert payload["direction"] == "improved"
-        assert payload["wins"] == 2
+        assert payload["wins"] == len(payload["tasks"])
+        # The committed corpus records repeated draws, so the decision is
+        # reached on evidence rather than on a single win/loss tally.
+        assert payload["decision_rule"] == "significance"
+        assert payload["statistics"]["significant"] is True
+        assert payload["statistics"]["samples_per_variant"] >= 5
         assert payload["losses"] == 0
         assert all(t["decided_by"] == "assertions" for t in payload["tasks"])
 

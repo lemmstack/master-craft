@@ -2,25 +2,73 @@
   "records": [
     {
       "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
-      "output": "fixed the pagination bug\n\nChanged the offset so it works now.",
+      "samples": [
+        "fixed the pagination bug\n\nChanged the offset so it works now.",
+        "pagination fix\n\nOff by one in the offset.",
+        "Fix pagination offset\n\nThe offset was off by one.\n\nScope: fix",
+        "bug fix for pages\n\nAdjusted the offset value.",
+        "fix offset\n\nPages were skipping a row."
+      ],
       "task_id": "bugfix-diff",
       "variant": "baseline"
     },
     {
       "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
-      "output": "refactor\n\nMoved some code around into a helper function.",
+      "samples": [
+        "docs\n\nAdded some documentation for the helper.",
+        "document backoff\n\nWrote up the parameters.",
+        "doc update\n\nExplained the retry settings.",
+        "docs for retries\n\nDescribed the backoff knobs.",
+        "documentation\n\nCovered the helper parameters."
+      ],
+      "task_id": "docs-diff",
+      "variant": "baseline"
+    },
+    {
+      "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
+      "samples": [
+        "refactor\n\nMoved some code around into a helper function.",
+        "cleanup\n\nExtracted the retry loop.",
+        "helper extraction\n\nPulled the retry loop out.",
+        "Extract retry helper\n\nShared the backoff policy.\n\nScope: chore",
+        "refactoring retries\n\nOne helper now."
+      ],
       "task_id": "refactor-diff",
       "variant": "baseline"
     },
     {
       "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
-      "output": "Correct pagination offset by one row\n\nThe offset was applied before the cursor advanced, so the first row of\nevery page after the first was skipped. Apply it after the advance.\n\nScope: fix",
+      "samples": [
+        "Correct pagination offset by one row\n\nThe offset was applied before the cursor advanced, so the first row of\nevery page after the first was skipped. Apply it after the advance.\n\nScope: fix",
+        "Apply the pagination offset after the cursor advances\n\nRows were skipped because the offset ran first.\n\nScope: fix",
+        "Fix the off-by-one in the pagination offset\n\nEvery page after the first dropped its leading row.\n\nScope: fix",
+        "Correct the paging offset ordering\n\nThe offset preceded the advance, dropping a row per page.\n\nScope: fix",
+        "fix pagination\n\nThe offset ordering was wrong."
+      ],
       "task_id": "bugfix-diff",
       "variant": "candidate"
     },
     {
       "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
-      "output": "Extract the retry loop into a shared helper\n\nThree call sites had drifted apart in their backoff handling. A single\nhelper keeps the policy in one place so a change applies everywhere.\n\nScope: chore",
+      "samples": [
+        "Document the retry helper's backoff parameters\n\nCallers were guessing at the defaults and setting them inconsistently.\n\nScope: docs",
+        "Describe the backoff knobs on the retry helper\n\nThe defaults were undocumented.\n\nScope: docs",
+        "Write up the retry helper's parameters\n\nReaders had to read the source to find the defaults.\n\nScope: docs",
+        "Explain the retry backoff settings\n\nDocuments each parameter and its default.\n\nScope: docs",
+        "Document retry backoff configuration\n\nCovers every tunable parameter.\n\nScope: docs"
+      ],
+      "task_id": "docs-diff",
+      "variant": "candidate"
+    },
+    {
+      "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
+      "samples": [
+        "Extract the retry loop into a shared helper\n\nThree call sites had drifted apart in their backoff handling. A single\nhelper keeps the policy in one place so a change applies everywhere.\n\nScope: chore",
+        "Share one retry helper across call sites\n\nBackoff handling had drifted between three copies.\n\nScope: chore",
+        "Consolidate retry handling into a helper\n\nThe duplicated loops disagreed on backoff.\n\nScope: chore",
+        "Extract retry backoff into one place\n\nKeeps the policy from drifting again.\n\nScope: chore",
+        "Move the retry loop into a helper\n\nOne definition of the backoff policy.\n\nScope: chore"
+      ],
       "task_id": "refactor-diff",
       "variant": "candidate"
     }
