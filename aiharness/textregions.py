@@ -1,10 +1,4 @@
-"""Shared Markdown region parsing for analyzers.
-
-All prose-oriented analyzers must agree on what is operative instruction text.
-Fenced code, inline code, block quotes, HTML comments, and example/template
-sections are removed by default. This prevents documentation snippets from
-being treated as executable links, script declarations, or placeholders.
-"""
+"""Shared Markdown region parsing for analyzers."""
 from __future__ import annotations
 
 import re
@@ -53,10 +47,16 @@ def operative_prose(
     *,
     strip_examples: bool = True,
     strip_quotes: bool = True,
+    strip_inline_code: bool = True,
 ) -> str:
-    """Return only prose that can reasonably act as an instruction."""
+    """Return prose outside fenced/example regions.
+
+    Most semantic analyzers strip inline code. Declaration analyzers may retain
+    inline code because backticks are the conventional way to name a script.
+    """
     prose = _FENCE_RE.sub(lambda match: "\n" * match.group(0).count("\n"), text)
-    prose = _INLINE_RE.sub("", prose)
+    if strip_inline_code:
+        prose = _INLINE_RE.sub("", prose)
     prose = _COMMENT_RE.sub(
         lambda match: "\n" * match.group(0).count("\n"), prose
     )
@@ -71,7 +71,6 @@ def operative_prose(
 
 
 def instruction_lines(text: str) -> list[str]:
-    """Normalized non-empty operative lines used for density calibration."""
     lines: list[str] = []
     for line in operative_prose(text).splitlines():
         line = re.sub(r"^\s*(?:[-*+] |\d+[.)] )", "", line).strip()
@@ -84,7 +83,7 @@ def contains_script_reference(text: str) -> bool:
     return bool(
         re.search(
             r"(?:^|[\s(])(?:\./|scripts/|hooks/|bin/)?[\w./-]+\.(?:sh|bash|py)(?:$|[\s)])",
-            operative_prose(text),
+            operative_prose(text, strip_inline_code=False),
             re.MULTILINE,
         )
     )
