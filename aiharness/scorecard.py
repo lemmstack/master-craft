@@ -1,23 +1,11 @@
-"""Scorecard aggregation: weighted quality total plus a separate,
-non-compensable validity status.
-
-The weighted total is a *quality* signal. Validity is computed
-independently from critical rules — an unresolved placeholder or broken
-link cannot be offset by good prose elsewhere. An invalid resource's
-grade is capped at F regardless of its numeric total.
-"""
+"""Scorecard aggregation with separate non-compensable validity."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import List
 
 from aiharness.detect import Resource
-from aiharness.metrics import (
-    MetricResult,
-    run_analyzers,
-    token_estimate,
-    words_of,
-)
+from aiharness.metrics import MetricResult, run_analyzers, token_estimate, words_of
 
 MIN_CONTENT_WORDS = 10
 
@@ -35,11 +23,13 @@ def grade_for(total: float) -> str:
 
 
 def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[dict]:
-    """Non-compensable validity rules. Each failure is a dict with a
-    stable id and a human-readable message."""
+    """Compute validity from original analyzer evidence before suppression.
+
+    Suppression can hide a heuristic from the weighted quality score, but it
+    cannot turn a critical defect into a valid resource.
+    """
     failures: List[dict] = []
     by_id = {m.id: m for m in metrics}
-
     body_words = len(words_of(resource.body))
     if body_words < MIN_CONTENT_WORDS:
         failures.append(
@@ -57,14 +47,10 @@ def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[
         failures.append(
             {
                 "id": "critical.frontmatter_invalid",
-                "message": "frontmatter is missing or fails to parse: "
-                + "; ".join(fm.findings),
+                "message": "frontmatter is missing or fails to parse: " + "; ".join(fm.findings),
             }
         )
 
-    # Contradiction detection is deliberately NOT critical: the
-    # always/never heuristic can misread conditional rules ("Always X in
-    # production" / "Never X in tests"), so it stays a scored warning.
     for metric_id, crit_id, label in (
         ("robustness.placeholders", "critical.placeholders", "unresolved placeholder"),
         ("robustness.links", "critical.broken_links", "broken internal link"),
@@ -74,8 +60,7 @@ def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[
             failures.append(
                 {
                     "id": crit_id,
-                    "message": f"{len(metric.findings)} {label}(s): "
-                    + "; ".join(metric.findings),
+                    "message": f"{len(metric.findings)} {label}(s): " + "; ".join(metric.findings),
                 }
             )
     failures.sort(key=lambda f: f["id"])
@@ -99,9 +84,7 @@ class Scorecard:
 
     @property
     def grade(self) -> str:
-        if not self.valid:
-            return "F"
-        return grade_for(self.total)
+        return "F" if not self.valid else grade_for(self.total)
 
     def as_dict(self) -> dict:
         return {
@@ -122,13 +105,25 @@ def build_scorecard(resource: Resource, as_of: str | None = None) -> Scorecard:
     from aiharness.suppressions import active_rule_ids, parse_suppressions
 
     metrics = run_analyzers(resource)
+    # Capture validity before mutating display/weight semantics for suppression.
+    critical_failures = _critical_failures(resource, metrics)
     suppressions = parse_suppressions(resource.raw, as_of=as_of)
     suppressed_ids = active_rule_ids(suppressions)
     if suppressed_ids:
-        for m in metrics:
-            if m.id in suppressed_ids:
-                m.score = 100.0
-                m.findings = []
+        for metric in metrics:
+            if metric.id in suppressed_ids:
+                metric.details = dict(metric.details)
+                metric.details.update(
+                    {
+                        "suppressed": True,
+                        "original_score": metric.score,
+                        "original_weight": metric.weight,
+                    }
+                )
+                # Exclude the metric from aggregation. Awarding 100 made every
+                # suppression an artificial quality improvement.
+                metric.weight = 0.0
+
     applicable = [m for m in metrics if m.weight > 0]
     weight_sum = sum(m.weight for m in applicable)
     total = (
@@ -143,6 +138,6 @@ def build_scorecard(resource: Resource, as_of: str | None = None) -> Scorecard:
         metrics=metrics,
         token_estimate=token_estimate(resource.raw),
         word_count=len(words_of(resource.raw)),
-        critical_failures=_critical_failures(resource, metrics),
+        critical_failures=critical_failures,
         suppressions=[s.as_dict() for s in suppressions],
     )
