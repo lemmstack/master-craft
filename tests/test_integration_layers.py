@@ -1,5 +1,4 @@
-"""Tests for the layered integration: provider findings in orchestrator
-payloads, the schema gate, named policies, and the graph CLI command."""
+"""Tests for provider findings, schema gates, policies, and graph CLI."""
 import json
 import subprocess
 
@@ -19,7 +18,9 @@ tools: [Read, Grep]
 Review the diff line by line. Report each defect with file and line.
 """
 
-BROKEN_AGENT = VALID_AGENT.replace("tools: [Read, Grep]", "toolz: [Read, Grep]")
+# Unknown fields are forward-compatible warnings. A malformed known field is an
+# authoritative schema error and therefore the correct gate regression fixture.
+BROKEN_AGENT = VALID_AGENT.replace("tools: [Read, Grep]", "tools: 42")
 
 
 class TestOrchestratorLayers:
@@ -32,10 +33,10 @@ class TestOrchestratorLayers:
 
     def test_review_schema_error_fails_and_renders(self):
         result = review_resource(text=BROKEN_AGENT, name="agents/code-reviewer.md")
-        assert "claude.agent.frontmatter.unknown-field" in result["schema_errors"]
+        assert any("tools" in rule_id for rule_id in result["schema_errors"])
         assert result["passed"] is False
         assert "Structured Findings" in result["report_markdown"]
-        assert "unknown-field" in result["report_markdown"]
+        assert "tools" in result["report_markdown"]
 
     def test_generic_resource_labeled_generic(self):
         result = review_resource(
@@ -52,7 +53,7 @@ class TestOrchestratorLayers:
         )
         assert result["verdict"] == "degraded"
         assert result["gate"] == "schema_failure"
-        assert "claude.agent.frontmatter.unknown-field" in result["schema_regressions"]
+        assert any("tools" in rule_id for rule_id in result["schema_regressions"])
         assert "DEGRADED" in result["report_markdown"]
 
     def test_preexisting_schema_error_does_not_gate(self):
@@ -66,47 +67,47 @@ class TestOrchestratorLayers:
 
 class TestPolicies:
     def test_builtin_default_policy_used_without_spec(self, tmp_path):
-        cfg = load_config(str(tmp_path / "missing.json"))
-        policy = policy_for_path(cfg, "prompts/p.md")
+        config = load_config(str(tmp_path / "missing.json"))
+        policy = policy_for_path(config, "prompts/p.md")
         assert policy["name"] == "default"
-        assert policy["min_score"] == cfg.new_resource_min_score
+        assert policy["min_score"] == config.new_resource_min_score
 
     def test_named_policy_resolved(self, tmp_path):
-        p = tmp_path / ".aiharness.json"
-        p.write_text(json.dumps({
+        path = tmp_path / ".aiharness.json"
+        path.write_text(json.dumps({
             "resources": {"prompts/*.md": {"policy": "strict"}}
         }))
-        cfg = load_config(str(p))
-        policy = policy_for_path(cfg, "prompts/p.md")
+        config = load_config(str(path))
+        policy = policy_for_path(config, "prompts/p.md")
         assert policy["name"] == "strict"
         assert policy["min_score"] == 85.0
         assert policy["fail_on"] == "mixed"
 
     def test_custom_policy_merges_over_default(self, tmp_path):
-        p = tmp_path / ".aiharness.json"
-        p.write_text(json.dumps({
+        path = tmp_path / ".aiharness.json"
+        path.write_text(json.dumps({
             "policies": {"docs-lenient": {"min_score": 40, "fail_on": "never"}},
             "resources": {"docs/*.md": {"policy": "docs-lenient"}},
         }))
-        cfg = load_config(str(p))
-        policy = policy_for_path(cfg, "docs/d.md")
+        config = load_config(str(path))
+        policy = policy_for_path(config, "docs/d.md")
         assert policy["min_score"] == 40
         assert policy["fail_on"] == "never"
-        assert policy["require_valid"] is True  # inherited from default
+        assert policy["require_valid"] is True
 
     def test_unknown_policy_reference_rejected(self, tmp_path):
-        p = tmp_path / ".aiharness.json"
-        p.write_text(json.dumps({
+        path = tmp_path / ".aiharness.json"
+        path.write_text(json.dumps({
             "resources": {"a.md": {"policy": "nonexistent"}}
         }))
         with pytest.raises(ValueError, match="unknown policy"):
-            load_config(str(p))
+            load_config(str(path))
 
     def test_bad_policy_key_rejected(self, tmp_path):
-        p = tmp_path / ".aiharness.json"
-        p.write_text(json.dumps({"policies": {"x": {"floor": 10}}}))
+        path = tmp_path / ".aiharness.json"
+        path.write_text(json.dumps({"policies": {"x": {"floor": 10}}}))
         with pytest.raises(ValueError, match="unknown policy key"):
-            load_config(str(p))
+            load_config(str(path))
 
 
 def _git(repo, *args):
@@ -136,9 +137,9 @@ class TestPolicyDrivenCi:
             "You might possibly summarize things as needed etc somehow.\n"
         )
         code = main(["ci", "--base", "main", "--repo", str(tmp_path)])
-        out = capsys.readouterr().out
-        assert "degraded" in out.lower()
-        assert code == 0  # advisory: reported but not failed
+        output = capsys.readouterr().out
+        assert "degraded" in output.lower()
+        assert code == 0
 
 
 class TestGraphCommand:
@@ -157,17 +158,17 @@ class TestGraphCommand:
 
     def test_graph_clean_exits_0(self, repo, capsys):
         code = main(["graph", "--repo", str(repo)])
-        out = capsys.readouterr().out
+        output = capsys.readouterr().out
         assert code == 0
-        assert "1 resource(s)" in out
-        assert "transitive" in out
+        assert "1 resource(s)" in output
+        assert "transitive" in output
 
     def test_graph_broken_link_exits_1(self, repo, capsys):
         (repo / "prompts" / "p.md").write_text("See [gone](./missing.md).\n")
         code = main(["graph", "--repo", str(repo)])
-        out = capsys.readouterr().out
+        output = capsys.readouterr().out
         assert code == 1
-        assert "repo.link.target-missing" in out
+        assert "repo.link.target-missing" in output
 
     def test_graph_json(self, repo, capsys):
         code = main(["graph", "--repo", str(repo), "--json"])
