@@ -478,10 +478,12 @@ def _cmd_behavioral(args) -> int:
     from aiharness.behavioral import (
         TaskCase,
         TranscriptError,
+        load_transcript,
         replay_model_fn,
         run_behavioral_eval,
     )
     from aiharness.jsonutil import load_json_file
+    from aiharness.trace import Environment
 
     try:
         suite = load_json_file(args.tasks)
@@ -497,9 +499,10 @@ def _cmd_behavioral(args) -> int:
     if not isinstance(raw_tasks, list) or not raw_tasks:
         print("error: task suite must declare a non-empty 'tasks' array", file=sys.stderr)
         return USAGE_ERROR
-    records = transcript.get("records")
-    if not isinstance(records, list):
-        print("error: transcript must declare a 'records' array", file=sys.stderr)
+    try:
+        records, environment, transcript_version = load_transcript(transcript)
+    except TranscriptError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return USAGE_ERROR
 
     try:
@@ -507,12 +510,19 @@ def _cmd_behavioral(args) -> int:
     except (KeyError, TypeError) as exc:
         print(f"error: malformed task definition: {exc}", file=sys.stderr)
         return USAGE_ERROR
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
 
     baseline_instructions = Path(args.baseline).read_text(encoding="utf-8")
     candidate_instructions = Path(args.candidate).read_text(encoding="utf-8")
     try:
         model_fn = replay_model_fn(
-            records, baseline_instructions, candidate_instructions, tasks
+            records,
+            baseline_instructions,
+            candidate_instructions,
+            tasks,
+            environment=environment,
         )
         result = run_behavioral_eval(
             baseline_instructions=baseline_instructions,
@@ -536,6 +546,9 @@ def _cmd_behavioral(args) -> int:
         "inconclusive": "inconclusive",
     }[result["decision"]]
     result["direction"] = direction
+    result["transcript_version"] = transcript_version
+    if environment.digest() != Environment().digest():
+        result["environment"] = environment.as_dict()
     statistics = result["statistics"]
     if args.json:
         _print_json(envelope("behavioral", result))
@@ -558,13 +571,51 @@ def _cmd_behavioral(args) -> int:
             f"{int((1 - statistics['alpha']) * 100)}% CI [{low:+.2f}, {high:+.2f}], "
             f"McNemar p={statistics['p_value']:.4f}, rule {result['decision_rule']})"
         )
+        if not statistics["effect_ci_informative"]:
+            print(
+                "Warning: the effect interval is a point estimate, not a "
+                "confidence interval — add tasks to make it informative"
+            )
+        if "environment" in result:
+            print(f"Environment: {environment.describe()}")
         print(f"Evidence: {statistics['note']}")
         for task in result["tasks"]:
             print(
                 f"  {task['task_id']}: {task['winner']} (decided by {task['decided_by']}, "
                 f"assertions {task['baseline_pass_rate']:.2f} → {task['candidate_pass_rate']:.2f})"
             )
+            _print_trace_line(task)
     return GATE_FAILED if direction == "degraded" else OK
+
+
+def _print_trace_line(task: dict) -> None:
+    """Report structural movement under a task, when there is any.
+
+    Silent for single-turn text recordings, where every episode is one
+    step with no tools and the line would carry no information.
+    """
+    trace = task.get("trace")
+    if not trace:
+        return
+    baseline, candidate = trace["baseline"], trace["candidate"]
+    interesting = (
+        baseline["tools_used"]
+        or candidate["tools_used"]
+        or baseline["mean_steps"] > 1
+        or candidate["mean_steps"] > 1
+    )
+    if not interesting:
+        return
+    parts = [
+        f"steps {baseline['mean_steps']:g} → {candidate['mean_steps']:g}",
+        f"tool calls {baseline['mean_tool_calls']:g} → {candidate['mean_tool_calls']:g}",
+    ]
+    if "mean_total_tokens" in candidate and "mean_total_tokens" in baseline:
+        parts.append(
+            f"tokens {baseline['mean_total_tokens']:g} → "
+            f"{candidate['mean_total_tokens']:g}"
+        )
+    print(f"      trace: {', '.join(parts)}")
 
 
 def _graph_against_base(args, cfg, candidate_report, compare) -> int:

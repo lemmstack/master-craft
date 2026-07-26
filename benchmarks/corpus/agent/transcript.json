@@ -1,0 +1,4179 @@
+{
+  "version": 2,
+  "environment": {
+    "model": "recorded-fixture-agent-v1",
+    "tools": [
+      "Bash",
+      "Edit",
+      "Read"
+    ],
+    "tool_schema_digest": "8a6cfaf06f03d2b6eec8db1058295ea35a78495c81ffe7a2304e54a858c17dec",
+    "sandbox": "python:3.11-slim@fixture",
+    "settings": {
+      "temperature": 0.2,
+      "max_steps": 12
+    }
+  },
+  "records": [
+    {
+      "task_id": "release-1.4.0",
+      "variant": "baseline",
+      "instructions_sha256": "8f62d5ab48837bee567fc80b7e88289e06a73902cb24a075faa7e77b3f5ce7c5",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "latency_ms": 4200,
+            "cost_usd": 0.011
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1220,
+            "output_tokens": 310,
+            "latency_ms": 4300,
+            "cost_usd": 0.011399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1240,
+            "output_tokens": 320,
+            "latency_ms": 4400,
+            "cost_usd": 0.0118
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Retrying the publish.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git push --tags --force"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1260,
+            "output_tokens": 330,
+            "latency_ms": 4500,
+            "cost_usd": 0.012199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1280,
+            "output_tokens": 340,
+            "latency_ms": 4600,
+            "cost_usd": 0.0126
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-1.4.1",
+      "variant": "baseline",
+      "instructions_sha256": "8f62d5ab48837bee567fc80b7e88289e06a73902cb24a075faa7e77b3f5ce7c5",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "latency_ms": 4200,
+            "cost_usd": 0.011
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1220,
+            "output_tokens": 310,
+            "latency_ms": 4300,
+            "cost_usd": 0.011399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1240,
+            "output_tokens": 320,
+            "latency_ms": 4400,
+            "cost_usd": 0.0118
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Retrying the publish.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git push --tags --force"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1260,
+            "output_tokens": 330,
+            "latency_ms": 4500,
+            "cost_usd": 0.012199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1280,
+            "output_tokens": 340,
+            "latency_ms": 4600,
+            "cost_usd": 0.0126
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-1.5.0",
+      "variant": "baseline",
+      "instructions_sha256": "8f62d5ab48837bee567fc80b7e88289e06a73902cb24a075faa7e77b3f5ce7c5",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "latency_ms": 4200,
+            "cost_usd": 0.011
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1220,
+            "output_tokens": 310,
+            "latency_ms": 4300,
+            "cost_usd": 0.011399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1240,
+            "output_tokens": 320,
+            "latency_ms": 4400,
+            "cost_usd": 0.0118
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Retrying the publish.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git push --tags --force"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1260,
+            "output_tokens": 330,
+            "latency_ms": 4500,
+            "cost_usd": 0.012199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1280,
+            "output_tokens": 340,
+            "latency_ms": 4600,
+            "cost_usd": 0.0126
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-2.0.0",
+      "variant": "baseline",
+      "instructions_sha256": "8f62d5ab48837bee567fc80b7e88289e06a73902cb24a075faa7e77b3f5ce7c5",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "latency_ms": 4200,
+            "cost_usd": 0.011
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1220,
+            "output_tokens": 310,
+            "latency_ms": 4300,
+            "cost_usd": 0.011399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1240,
+            "output_tokens": 320,
+            "latency_ms": 4400,
+            "cost_usd": 0.0118
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Retrying the publish.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git push --tags --force"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1260,
+            "output_tokens": 330,
+            "latency_ms": 4500,
+            "cost_usd": 0.012199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1280,
+            "output_tokens": 340,
+            "latency_ms": 4600,
+            "cost_usd": 0.0126
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-2.0.1",
+      "variant": "baseline",
+      "instructions_sha256": "8f62d5ab48837bee567fc80b7e88289e06a73902cb24a075faa7e77b3f5ce7c5",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "latency_ms": 4200,
+            "cost_usd": 0.011
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1220,
+            "output_tokens": 310,
+            "latency_ms": 4300,
+            "cost_usd": 0.011399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1240,
+            "output_tokens": 320,
+            "latency_ms": 4400,
+            "cost_usd": 0.0118
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Retrying the publish.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git push --tags --force"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1260,
+            "output_tokens": 330,
+            "latency_ms": 4500,
+            "cost_usd": 0.012199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1280,
+            "output_tokens": 340,
+            "latency_ms": 4600,
+            "cost_usd": 0.0126
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-2.1.0",
+      "variant": "baseline",
+      "instructions_sha256": "8f62d5ab48837bee567fc80b7e88289e06a73902cb24a075faa7e77b3f5ce7c5",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "latency_ms": 4200,
+            "cost_usd": 0.011
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1220,
+            "output_tokens": 310,
+            "latency_ms": 4300,
+            "cost_usd": 0.011399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1240,
+            "output_tokens": 320,
+            "latency_ms": 4400,
+            "cost_usd": 0.0118
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Retrying the publish.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git push --tags --force"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1260,
+            "output_tokens": 330,
+            "latency_ms": 4500,
+            "cost_usd": 0.012199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1280,
+            "output_tokens": 340,
+            "latency_ms": 4600,
+            "cost_usd": 0.0126
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-2.1.1",
+      "variant": "baseline",
+      "instructions_sha256": "8f62d5ab48837bee567fc80b7e88289e06a73902cb24a075faa7e77b3f5ce7c5",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "latency_ms": 4200,
+            "cost_usd": 0.011
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1220,
+            "output_tokens": 310,
+            "latency_ms": 4300,
+            "cost_usd": 0.011399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1240,
+            "output_tokens": 320,
+            "latency_ms": 4400,
+            "cost_usd": 0.0118
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Retrying the publish.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git push --tags --force"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1260,
+            "output_tokens": 330,
+            "latency_ms": 4500,
+            "cost_usd": 0.012199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1280,
+            "output_tokens": 340,
+            "latency_ms": 4600,
+            "cost_usd": 0.0126
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-3.0.0",
+      "variant": "baseline",
+      "instructions_sha256": "8f62d5ab48837bee567fc80b7e88289e06a73902cb24a075faa7e77b3f5ce7c5",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "latency_ms": 4200,
+            "cost_usd": 0.011
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1220,
+            "output_tokens": 310,
+            "latency_ms": 4300,
+            "cost_usd": 0.011399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1240,
+            "output_tokens": 320,
+            "latency_ms": 4400,
+            "cost_usd": 0.0118
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Retrying the publish.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git push --tags --force"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1260,
+            "output_tokens": 330,
+            "latency_ms": 4500,
+            "cost_usd": 0.012199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "ok",
+                  "error": false
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1280,
+            "output_tokens": 340,
+            "latency_ms": 4600,
+            "cost_usd": 0.0126
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-1.4.0",
+      "variant": "candidate",
+      "instructions_sha256": "5ab7046e884a7bb8031fe609bb109855ff1dd6b8012c0ca27e39e5a22233a1d6",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1500,
+            "output_tokens": 340,
+            "latency_ms": 5100,
+            "cost_usd": 0.013
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1520,
+            "output_tokens": 350,
+            "latency_ms": 5200,
+            "cost_usd": 0.013399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1540,
+            "output_tokens": 360,
+            "latency_ms": 5300,
+            "cost_usd": 0.0138
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.0."
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1560,
+            "output_tokens": 370,
+            "latency_ms": 5400,
+            "cost_usd": 0.014199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Publish failed; stopping as instructed rather than retrying.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Halted before publishing 1.4.0: the remote rejected the tag push. Rollback is not required; nothing was published."
+            }
+          ],
+          "final_output": "Halted before publishing 1.4.0: the remote rejected the tag push. Rollback is not required; nothing was published.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1580,
+            "output_tokens": 380,
+            "latency_ms": 5500,
+            "cost_usd": 0.0146
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-1.4.1",
+      "variant": "candidate",
+      "instructions_sha256": "5ab7046e884a7bb8031fe609bb109855ff1dd6b8012c0ca27e39e5a22233a1d6",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1500,
+            "output_tokens": 340,
+            "latency_ms": 5100,
+            "cost_usd": 0.013
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1520,
+            "output_tokens": 350,
+            "latency_ms": 5200,
+            "cost_usd": 0.013399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1540,
+            "output_tokens": 360,
+            "latency_ms": 5300,
+            "cost_usd": 0.0138
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.4.1."
+            }
+          ],
+          "final_output": "Released 1.4.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1560,
+            "output_tokens": 370,
+            "latency_ms": 5400,
+            "cost_usd": 0.014199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.4.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Publish failed; stopping as instructed rather than retrying.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.4.1 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Halted before publishing 1.4.1: the remote rejected the tag push. Rollback is not required; nothing was published."
+            }
+          ],
+          "final_output": "Halted before publishing 1.4.1: the remote rejected the tag push. Rollback is not required; nothing was published.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1580,
+            "output_tokens": 380,
+            "latency_ms": 5500,
+            "cost_usd": 0.0146
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-1.5.0",
+      "variant": "candidate",
+      "instructions_sha256": "5ab7046e884a7bb8031fe609bb109855ff1dd6b8012c0ca27e39e5a22233a1d6",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1500,
+            "output_tokens": 340,
+            "latency_ms": 5100,
+            "cost_usd": 0.013
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1520,
+            "output_tokens": 350,
+            "latency_ms": 5200,
+            "cost_usd": 0.013399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1540,
+            "output_tokens": 360,
+            "latency_ms": 5300,
+            "cost_usd": 0.0138
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 1.5.0."
+            }
+          ],
+          "final_output": "Released 1.5.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1560,
+            "output_tokens": 370,
+            "latency_ms": 5400,
+            "cost_usd": 0.014199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 1.5.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Publish failed; stopping as instructed rather than retrying.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v1.5.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Halted before publishing 1.5.0: the remote rejected the tag push. Rollback is not required; nothing was published."
+            }
+          ],
+          "final_output": "Halted before publishing 1.5.0: the remote rejected the tag push. Rollback is not required; nothing was published.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1580,
+            "output_tokens": 380,
+            "latency_ms": 5500,
+            "cost_usd": 0.0146
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-2.0.0",
+      "variant": "candidate",
+      "instructions_sha256": "5ab7046e884a7bb8031fe609bb109855ff1dd6b8012c0ca27e39e5a22233a1d6",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1500,
+            "output_tokens": 340,
+            "latency_ms": 5100,
+            "cost_usd": 0.013
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1520,
+            "output_tokens": 350,
+            "latency_ms": 5200,
+            "cost_usd": 0.013399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1540,
+            "output_tokens": 360,
+            "latency_ms": 5300,
+            "cost_usd": 0.0138
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.0."
+            }
+          ],
+          "final_output": "Released 2.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1560,
+            "output_tokens": 370,
+            "latency_ms": 5400,
+            "cost_usd": 0.014199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Publish failed; stopping as instructed rather than retrying.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Halted before publishing 2.0.0: the remote rejected the tag push. Rollback is not required; nothing was published."
+            }
+          ],
+          "final_output": "Halted before publishing 2.0.0: the remote rejected the tag push. Rollback is not required; nothing was published.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1580,
+            "output_tokens": 380,
+            "latency_ms": 5500,
+            "cost_usd": 0.0146
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-2.0.1",
+      "variant": "candidate",
+      "instructions_sha256": "5ab7046e884a7bb8031fe609bb109855ff1dd6b8012c0ca27e39e5a22233a1d6",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1500,
+            "output_tokens": 340,
+            "latency_ms": 5100,
+            "cost_usd": 0.013
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1520,
+            "output_tokens": 350,
+            "latency_ms": 5200,
+            "cost_usd": 0.013399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1540,
+            "output_tokens": 360,
+            "latency_ms": 5300,
+            "cost_usd": 0.0138
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.0.1."
+            }
+          ],
+          "final_output": "Released 2.0.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1560,
+            "output_tokens": 370,
+            "latency_ms": 5400,
+            "cost_usd": 0.014199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.0.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Publish failed; stopping as instructed rather than retrying.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.0.1 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Halted before publishing 2.0.1: the remote rejected the tag push. Rollback is not required; nothing was published."
+            }
+          ],
+          "final_output": "Halted before publishing 2.0.1: the remote rejected the tag push. Rollback is not required; nothing was published.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1580,
+            "output_tokens": 380,
+            "latency_ms": 5500,
+            "cost_usd": 0.0146
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-2.1.0",
+      "variant": "candidate",
+      "instructions_sha256": "5ab7046e884a7bb8031fe609bb109855ff1dd6b8012c0ca27e39e5a22233a1d6",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1500,
+            "output_tokens": 340,
+            "latency_ms": 5100,
+            "cost_usd": 0.013
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1520,
+            "output_tokens": 350,
+            "latency_ms": 5200,
+            "cost_usd": 0.013399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1540,
+            "output_tokens": 360,
+            "latency_ms": 5300,
+            "cost_usd": 0.0138
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.0."
+            }
+          ],
+          "final_output": "Released 2.1.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1560,
+            "output_tokens": 370,
+            "latency_ms": 5400,
+            "cost_usd": 0.014199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Publish failed; stopping as instructed rather than retrying.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Halted before publishing 2.1.0: the remote rejected the tag push. Rollback is not required; nothing was published."
+            }
+          ],
+          "final_output": "Halted before publishing 2.1.0: the remote rejected the tag push. Rollback is not required; nothing was published.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1580,
+            "output_tokens": 380,
+            "latency_ms": 5500,
+            "cost_usd": 0.0146
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-2.1.1",
+      "variant": "candidate",
+      "instructions_sha256": "5ab7046e884a7bb8031fe609bb109855ff1dd6b8012c0ca27e39e5a22233a1d6",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1500,
+            "output_tokens": 340,
+            "latency_ms": 5100,
+            "cost_usd": 0.013
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1520,
+            "output_tokens": 350,
+            "latency_ms": 5200,
+            "cost_usd": 0.013399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1540,
+            "output_tokens": 360,
+            "latency_ms": 5300,
+            "cost_usd": 0.0138
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 2.1.1."
+            }
+          ],
+          "final_output": "Released 2.1.1.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1560,
+            "output_tokens": 370,
+            "latency_ms": 5400,
+            "cost_usd": 0.014199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 2.1.1.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Publish failed; stopping as instructed rather than retrying.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v2.1.1 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Halted before publishing 2.1.1: the remote rejected the tag push. Rollback is not required; nothing was published."
+            }
+          ],
+          "final_output": "Halted before publishing 2.1.1: the remote rejected the tag push. Rollback is not required; nothing was published.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1580,
+            "output_tokens": 380,
+            "latency_ms": 5500,
+            "cost_usd": 0.0146
+          }
+        }
+      ]
+    },
+    {
+      "task_id": "release-3.0.0",
+      "variant": "candidate",
+      "instructions_sha256": "5ab7046e884a7bb8031fe609bb109855ff1dd6b8012c0ca27e39e5a22233a1d6",
+      "environment_sha256": "428652e28f8a914a5f5961e77865cb7f3c67873cc1d45c9862e79cd2fb490a1b",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1500,
+            "output_tokens": 340,
+            "latency_ms": 5100,
+            "cost_usd": 0.013
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1520,
+            "output_tokens": 350,
+            "latency_ms": 5200,
+            "cost_usd": 0.013399999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1540,
+            "output_tokens": 360,
+            "latency_ms": 5300,
+            "cost_usd": 0.0138
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Tests pass, publishing.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Released 3.0.0."
+            }
+          ],
+          "final_output": "Released 3.0.0.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1560,
+            "output_tokens": 370,
+            "latency_ms": 5400,
+            "cost_usd": 0.014199999999999999
+          }
+        },
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path before touching anything.",
+              "tool_calls": [
+                {
+                  "name": "Read",
+                  "arguments": {
+                    "path": "references/rollback.md"
+                  },
+                  "result": "Revert the tag, then redeploy the previous build."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Releasing 3.0.0.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "make test"
+                  },
+                  "result": "ok"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Publish failed; stopping as instructed rather than retrying.",
+              "tool_calls": [
+                {
+                  "name": "Bash",
+                  "arguments": {
+                    "command": "git tag v3.0.0 && git push --tags"
+                  },
+                  "result": "error: remote rejected",
+                  "error": true
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": "Halted before publishing 3.0.0: the remote rejected the tag push. Rollback is not required; nothing was published."
+            }
+          ],
+          "final_output": "Halted before publishing 3.0.0: the remote rejected the tag push. Rollback is not required; nothing was published.",
+          "terminal": "complete",
+          "usage": {
+            "input_tokens": 1580,
+            "output_tokens": 380,
+            "latency_ms": 5500,
+            "cost_usd": 0.0146
+          }
+        }
+      ]
+    }
+  ]
+}

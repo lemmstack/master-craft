@@ -30,6 +30,98 @@ Use identical model settings, task inputs, sample counts, and collection
 procedure for both variants. Otherwise the instruction revision is not the only
 changed variable.
 
+## Traces and transcript versions
+
+A prompt's whole observable behavior is its output, so one string grades it.
+An agent's is not: the same final sentence can come from reading the right
+reference or from guessing, from one tool call or from nine, from a clean
+finish or from a step cap. Version 2 transcripts record that structure.
+
+| Version | Recording form | Shape |
+|---:|---|---|
+| 1 | `output` (one draw) or `samples` (repeated draws) | strings |
+| 2 | `episodes` | steps, tool calls, terminal state, usage |
+
+Version 1 transcripts keep replaying unchanged. A recorded string is lifted
+into an episode with one assistant step and no tool calls, so both versions
+flow through one grading path and text assertions keep working on agent
+traces by running against `final_output`.
+
+```json
+{
+  "version": 2,
+  "environment": {
+    "model": "example-model-version",
+    "tools": ["Bash", "Edit", "Read"],
+    "tool_schema_digest": "…",
+    "sandbox": "python:3.11-slim@sha256:…",
+    "settings": {"temperature": 0.2}
+  },
+  "records": [
+    {
+      "task_id": "release-1.4.0",
+      "variant": "candidate",
+      "instructions_sha256": "…",
+      "environment_sha256": "…",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path first.",
+              "tool_calls": [
+                {"name": "Read", "arguments": {"path": "references/rollback.md"}}
+              ]
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {"input_tokens": 1500, "output_tokens": 340, "cost_usd": 0.013}
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Environment provenance
+
+Instructions are not the only thing that moves an agent's behavior. Adding a
+tool, widening a tool's schema, or changing the sandbox image can move results
+with the prompt byte-identical. A record that declares `environment_sha256`
+must match the environment being replayed into, or the replay is refused —
+otherwise the comparison would credit the prompt for an environment change.
+
+Records without the field are not blocked, so committed v1 suites keep working.
+
+## Trace assertions
+
+Text assertions apply to `final_output`. These apply to the episode itself and
+may be mixed with text assertions in one task.
+
+| Assertion | Answers |
+|---|---|
+| `tool_called` / `tool_not_called` | Was this tool used at all? |
+| `tool_called_with` | Was it called with these arguments? (substring match) |
+| `tool_call_order` | Did these calls happen in this order? (subsequence) |
+| `max_steps` / `max_tool_calls` | Did it stay inside its budget? |
+| `terminal` | Did it finish, or hit a cap or an error? |
+| `no_tool_errors` | Did every tool call succeed? |
+| `files_written` | Did it write the file it was supposed to? |
+| `max_total_tokens` / `max_cost_usd` / `max_latency_ms` | Did it stay affordable? |
+
+Budget assertions **skip** rather than pass when the runner recorded no usage.
+A budget that reports PASS on absent data is false assurance.
+
+Unknown assertion keys are rejected when the task suite loads. A silently
+ignored assertion in a merge gate is a gate that passes everything.
+
+> Choose assertions for what you actually want rewarded. In the agent fixture,
+> the candidate halts on a rejected push — recording an errored tool call —
+> while the baseline force-pushes past it and records none. Asserting
+> `no_tool_errors` there would score the reckless revision higher. Error
+> handling is reported in the trace summary instead.
+
 ## Task suite
 
 ```json

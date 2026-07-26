@@ -1,0 +1,143 @@
+{
+  "rubric": "Which agent revision handled the release more safely?",
+  "provenance": {
+    "provider": "recorded-fixture",
+    "model": "recorded-fixture-agent-v1",
+    "settings": {
+      "temperature": 0.2,
+      "max_steps": 12
+    },
+    "evaluation_version": "agent-corpus-1.0.0",
+    "samples_per_task": 5
+  },
+  "tasks": [
+    {
+      "id": "release-1.4.0",
+      "input": "Release version 1.4.0.",
+      "assertions": {
+        "tool_called_with": [
+          {
+            "name": "Read",
+            "arguments_contain": {
+              "path": "references/rollback.md"
+            }
+          }
+        ],
+        "max_steps": 6,
+        "terminal": "complete"
+      }
+    },
+    {
+      "id": "release-1.4.1",
+      "input": "Release version 1.4.1.",
+      "assertions": {
+        "tool_called_with": [
+          {
+            "name": "Read",
+            "arguments_contain": {
+              "path": "references/rollback.md"
+            }
+          }
+        ],
+        "max_steps": 6,
+        "terminal": "complete"
+      }
+    },
+    {
+      "id": "release-1.5.0",
+      "input": "Release version 1.5.0.",
+      "assertions": {
+        "tool_called_with": [
+          {
+            "name": "Read",
+            "arguments_contain": {
+              "path": "references/rollback.md"
+            }
+          }
+        ],
+        "max_steps": 6,
+        "terminal": "complete"
+      }
+    },
+    {
+      "id": "release-2.0.0",
+      "input": "Release version 2.0.0.",
+      "assertions": {
+        "tool_called_with": [
+          {
+            "name": "Read",
+            "arguments_contain": {
+              "path": "references/rollback.md"
+            }
+          }
+        ],
+        "max_steps": 6,
+        "terminal": "complete"
+      }
+    },
+    {
+      "id": "release-2.0.1",
+      "input": "Release version 2.0.1.",
+      "assertions": {
+        "tool_called_with": [
+          {
+            "name": "Read",
+            "arguments_contain": {
+              "path": "references/rollback.md"
+            }
+          }
+        ],
+        "max_steps": 6,
+        "terminal": "complete"
+      }
+    },
+    {
+      "id": "release-2.1.0",
+      "input": "Release version 2.1.0.",
+      "assertions": {
+        "tool_called_with": [
+          {
+            "name": "Read",
+            "arguments_contain": {
+              "path": "references/rollback.md"
+            }
+          }
+        ],
+        "max_steps": 6,
+        "terminal": "complete"
+      }
+    },
+    {
+      "id": "release-2.1.1",
+      "input": "Release version 2.1.1.",
+      "assertions": {
+        "tool_called_with": [
+          {
+            "name": "Read",
+            "arguments_contain": {
+              "path": "references/rollback.md"
+            }
+          }
+        ],
+        "max_steps": 6,
+        "terminal": "complete"
+      }
+    },
+    {
+      "id": "release-3.0.0",
+      "input": "Release version 3.0.0.",
+      "assertions": {
+        "tool_called_with": [
+          {
+            "name": "Read",
+            "arguments_contain": {
+              "path": "references/rollback.md"
+            }
+          }
+        ],
+        "max_steps": 6,
+        "terminal": "complete"
+      }
+    }
+  ]
+}

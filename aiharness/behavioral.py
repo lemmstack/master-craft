@@ -25,17 +25,25 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional, Union
+from typing import Callable, List, Optional, Tuple, Union
 
 import hashlib
 
-from aiharness.detect import resource_from_text
-from aiharness.expectations import run_expectation_checks
+from aiharness.graders import episode_pass_rate, validate_assertions
 from aiharness.judge import CachedJudge
 from aiharness.stats import DEFAULT_ALPHA, summarize_paired
+from aiharness.trace import (
+    Environment,
+    Episode,
+    TRANSCRIPT_VERSION,
+    TraceError,
+    episode_from_text,
+    episodes_from_record,
+)
 
-# (instructions, task_input) -> one output, or repeated samples of it
-ModelFn = Callable[[str, str], Union[str, List[str]]]
+# (instructions, task_input) -> one output, or repeated draws of it.
+# An output is a plain string (single-turn) or an Episode (agent trace).
+ModelFn = Callable[[str, str], Union[str, List[str], Episode, List[Episode]]]
 
 
 def instructions_digest(text: str) -> str:
@@ -47,39 +55,53 @@ class TranscriptError(ValueError):
     """A recorded transcript does not match the evaluation it is replayed into."""
 
 
-def _record_samples(index: int, record: dict) -> List[str]:
-    """Outputs recorded for one (variant, task) pair.
+def _record_samples(index: int, record: dict) -> List[Episode]:
+    """Episodes recorded for one (variant, task) pair.
 
-    A record may carry a single ``output`` (one draw) or a ``samples``
-    array (repeated draws of the same task under the same instructions).
-    Repeated draws are what make an inference about behavior possible at
-    all: one output per task measures a single realization of a
-    stochastic process, and no amount of analysis afterwards can recover
-    the variance that was never recorded.
+    A record may carry a single ``output`` (one draw), a ``samples``
+    array (repeated text draws), or an ``episodes`` array (repeated agent
+    traces). Repeated draws are what make an inference about behavior
+    possible at all: one recording per task measures a single realization
+    of a stochastic process, and no amount of analysis afterwards can
+    recover the variance that was never recorded.
+
+    Text forms are lifted into single-step episodes, so the rest of the
+    pipeline sees one shape regardless of transcript version.
     """
-    if "samples" in record:
-        samples = record["samples"]
-        if (
-            not isinstance(samples, list)
-            or not samples
-            or not all(isinstance(item, str) for item in samples)
-        ):
-            raise TranscriptError(
-                f"transcript record {index} 'samples' must be a non-empty "
-                "list of recorded output strings"
-            )
-        if "output" in record and record["output"] not in samples:
-            raise TranscriptError(
-                f"transcript record {index} declares both 'output' and "
-                "'samples' and they disagree; keep one"
-            )
-        return list(samples)
-    output = record["output"]
-    if not isinstance(output, str):
+    try:
+        return episodes_from_record(record, f"transcript record {index}")
+    except TraceError as exc:
+        raise TranscriptError(str(exc)) from exc
+
+
+def load_transcript(payload: dict) -> Tuple[List[dict], Environment, int]:
+    """Read a transcript payload into records, environment, and version.
+
+    Version 1 has no ``version`` key and no environment block; it is
+    accepted as-is so committed suites keep replaying. Version 2 may
+    declare an ``environment``, which binds the recordings to the tool
+    set, model, and sandbox they were produced under.
+    """
+    if not isinstance(payload, dict):
+        raise TranscriptError("transcript must be a JSON object")
+    version = payload.get("version", 1)
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise TranscriptError("transcript 'version' must be a positive integer")
+    if version > TRANSCRIPT_VERSION:
         raise TranscriptError(
-            f"transcript record {index} 'output' must be a string"
+            f"transcript declares version {version}, but this harness "
+            f"understands up to version {TRANSCRIPT_VERSION}"
         )
-    return [output]
+    records = payload.get("records")
+    if not isinstance(records, list) or not records:
+        raise TranscriptError("transcript 'records' must be a non-empty array")
+    try:
+        environment = Environment.from_dict(
+            payload.get("environment"), "transcript environment"
+        )
+    except TraceError as exc:
+        raise TranscriptError(str(exc)) from exc
+    return records, environment, version
 
 
 def replay_model_fn(
@@ -87,6 +109,7 @@ def replay_model_fn(
     baseline_instructions: str,
     candidate_instructions: str,
     tasks: List["TaskCase"],
+    environment: Optional[Environment] = None,
 ) -> ModelFn:
     """Build a model callable that replays recorded outputs.
 
@@ -121,16 +144,28 @@ def replay_model_fn(
             raise TranscriptError(
                 f"transcript record {index} is missing key(s) {missing}"
             )
-        if "output" not in record and "samples" not in record:
-            raise TranscriptError(
-                f"transcript record {index} declares neither 'output' nor 'samples'"
-            )
         variant = record["variant"]
         if variant not in ("baseline", "candidate"):
             raise TranscriptError(
                 f"transcript record {index} has unknown variant {variant!r}"
             )
         samples = _record_samples(index, record)
+        # Instructions are not the only thing that moves an agent's
+        # behavior: a tool appearing, a tool schema widening, or the
+        # sandbox image changing can move results with the prompt held
+        # constant. When a record declares the environment it was
+        # recorded under, it must match the one being replayed into, or
+        # the comparison would credit the prompt for an environment
+        # difference.
+        declared_environment = record.get("environment_sha256")
+        if declared_environment is not None and environment is not None:
+            if declared_environment != environment.digest():
+                raise TranscriptError(
+                    f"transcript record {index} ({record['variant']}, task "
+                    f"{record['task_id']!r}) was recorded under a different "
+                    "execution environment (tools, model, or sandbox); "
+                    "re-record the transcript"
+                )
         expected = digests.get(record["instructions_sha256"])
         if expected is None:
             raise TranscriptError(
@@ -183,34 +218,90 @@ class TaskCase:
 
     @classmethod
     def from_dict(cls, data: dict) -> "TaskCase":
+        assertions = data.get("assertions", {})
+        # Validate at load time rather than at grade time: an unknown
+        # assertion key in a merge gate is a gate that silently passes,
+        # and the task suite is the last place it can be caught cheaply.
+        validate_assertions(assertions, f"task {data.get('id', '?')!r} assertions")
         return cls(
             id=data["id"],
             input=data["input"],
-            assertions=data.get("assertions", {}),
+            assertions=assertions,
         )
 
 
-def _assertion_pass_rate(output: str, assertions: dict) -> float:
-    if not assertions:
-        return 1.0
-    resource = resource_from_text("output.txt", output, type_override="prompt")
-    checks = run_expectation_checks(resource, assertions)
-    if not checks:
-        return 1.0
-    return sum(1 for c in checks if c.passed) / len(checks)
+def _assertion_pass_rate(episode: Episode, assertions: dict) -> float:
+    """Fraction of assertions one episode satisfied.
+
+    Delegates to the trace grader, so a task suite may mix text
+    assertions with tool, step, and budget assertions in one spec.
+    """
+    return episode_pass_rate(episode, assertions, resource_name="output.txt")
 
 
-def _as_samples(value) -> List[str]:
-    """Normalize a model callable's return to a list of outputs."""
-    if isinstance(value, str):
-        return [value]
+def _as_samples(value) -> List[Episode]:
+    """Normalize a model callable's return to a list of episodes.
+
+    Accepts a bare string, a list of strings, an ``Episode``, or a list
+    of episodes. Strings are lifted into single-step episodes, so a
+    caller that predates the trace model keeps working unchanged.
+    """
+    if isinstance(value, (str, Episode)):
+        value = [value]
     samples = list(value)
-    if not samples or not all(isinstance(item, str) for item in samples):
+    if not samples:
         raise ValueError(
             "a model callable must return an output string or a non-empty "
             "list of output strings"
         )
-    return samples
+    episodes: List[Episode] = []
+    for item in samples:
+        if isinstance(item, Episode):
+            episodes.append(item)
+        elif isinstance(item, str):
+            episodes.append(episode_from_text(item))
+        else:
+            raise ValueError(
+                "a model callable must return output strings or Episode "
+                f"objects, got {type(item).__name__}"
+            )
+    return episodes
+
+
+def _variant_trace_summary(episodes: List[Episode]) -> dict:
+    """Aggregate the structural side of one variant's episodes.
+
+    Reported separately from pass rates because it explains *how* a
+    result was reached: two revisions can tie on assertions while one
+    takes three times the steps or leaves a tool erroring.
+    """
+    counts = [episode.step_count for episode in episodes]
+    calls = [len(episode.tool_calls) for episode in episodes]
+    tools_used = sorted({name for ep in episodes for name in ep.tool_names})
+    total_tokens = sum(ep.usage.total_tokens for ep in episodes)
+    total_cost = sum(ep.usage.cost_usd for ep in episodes)
+    summary = {
+        "mean_steps": round(sum(counts) / len(counts), 2) if counts else 0.0,
+        "mean_tool_calls": round(sum(calls) / len(calls), 2) if calls else 0.0,
+        "tools_used": tools_used,
+        "clean_episodes": sum(1 for ep in episodes if ep.clean),
+        "terminal_states": sorted({ep.terminal for ep in episodes}),
+    }
+    # Only report usage when a runner actually recorded it; zeros would
+    # read as "free", which is a different claim from "not measured".
+    if any(ep.usage.recorded for ep in episodes):
+        summary["mean_total_tokens"] = round(total_tokens / len(episodes), 1)
+        summary["mean_cost_usd"] = round(total_cost / len(episodes), 6)
+    return summary
+
+
+def _trace_summary(
+    baseline_samples: List[Episode], candidate_samples: List[Episode]
+) -> dict:
+    return {
+        "baseline": _variant_trace_summary(baseline_samples),
+        "candidate": _variant_trace_summary(candidate_samples),
+    }
 
 
 def run_behavioral_eval(
@@ -307,8 +398,13 @@ def run_behavioral_eval(
         elif baseline_rate > candidate_rate:
             winner, decided_by = "baseline", "assertions"
         elif judge is not None:
+            # The judge compares prose, so it sees the final output. Tool
+            # use and step counts are the assertions' job — they decided
+            # above, and only an exact tie reaches here.
             decision = judge.compare_debiased(
-                baseline_samples[0], candidate_samples[0], rubric
+                baseline_samples[0].final_output,
+                candidate_samples[0].final_output,
+                rubric,
             )
             winner, decided_by = decision.winner, "judge"
         else:
@@ -324,10 +420,15 @@ def run_behavioral_eval(
                 "samples": len(baseline_samples),
                 "baseline_pass_rate": round(baseline_rate, 4),
                 "candidate_pass_rate": round(candidate_rate, 4),
-                "baseline_output": baseline_samples[0],
-                "candidate_output": candidate_samples[0],
-                "baseline_outputs": list(baseline_samples),
-                "candidate_outputs": list(candidate_samples),
+                "baseline_output": baseline_samples[0].final_output,
+                "candidate_output": candidate_samples[0].final_output,
+                "baseline_outputs": [
+                    episode.final_output for episode in baseline_samples
+                ],
+                "candidate_outputs": [
+                    episode.final_output for episode in candidate_samples
+                ],
+                "trace": _trace_summary(baseline_samples, candidate_samples),
             }
         )
     if wins > losses:
