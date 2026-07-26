@@ -71,6 +71,7 @@ configuration and an end-to-end workflow.
 | [CLI reference](docs/cli-reference.md) | Find every command, option group, output kind, and exit behavior |
 | [Provider support](docs/providers.md) | See which formats are schema-validated and how adapters are selected |
 | [Repository analysis](docs/repository-analysis.md) | Validate reference graphs, progressive disclosure, scripts, and hooks |
+| [Skill triggering](docs/skill-triggering.md) | Measure whether the right skill loads, and only the right one |
 | [Behavioral evaluation](docs/behavioral-evaluation.md) | Create task suites and replay provenance-bound transcripts |
 | [CI and reports](docs/ci-and-reports.md) | Integrate GitHub Actions, GitLab CI, SARIF, Code Quality, and JUnit |
 | [Python integration](docs/python-api.md) | Embed the harness in an orchestrator or add a provider adapter |

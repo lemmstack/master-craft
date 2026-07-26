@@ -83,6 +83,12 @@ NAMESPACES: Dict[str, dict] = {
         "pattern": "offload.<area>.<check>",
         "description": "Declared script validation and offloading opportunities",
     },
+    "trigger": {
+        "owner": "aiharness.triggering",
+        "analysis_type": "repository",
+        "pattern": "trigger.<area>.<check>",
+        "description": "Skill selection risk carried by frontmatter descriptions",
+    },
     "critical": {
         "owner": "aiharness.scorecard",
         "analysis_type": "heuristic",
@@ -179,6 +185,11 @@ _FINDING_RULES: Dict[str, tuple] = {
     "repo.link.fragment-missing": ("repository", "error", "fragment matches no heading in the target"),
     "repo.link.source-not-utf8": ("repository", "error", "resource is not valid UTF-8"),
     "repo.encoding.not-utf8": ("repository", "error", "file is not valid UTF-8"),
+    # -- Skill triggering ---------------------------------------------
+    "trigger.description.empty": ("repository", "error", "skill has no description to select on"),
+    "trigger.description.too-short": ("repository", "warning", "description is too short to carry selection signal"),
+    "trigger.description.no-distinguishing-terms": ("repository", "warning", "description contains only common words"),
+    "trigger.description.collision": ("repository", "warning", "two descriptions overlap enough to compete for the same queries"),
     "repo.graph.cycle": ("repository", "warning", "references form a cycle"),
     "repo.graph.chain-too-deep": ("repository", "warning", "reference chain exceeds the configured depth"),
     "repo.graph.orphan-reference": ("repository", "warning", "reference file is not linked from any resource"),

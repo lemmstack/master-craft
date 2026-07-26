@@ -29,6 +29,7 @@ KINDS = (
     "ci",
     "graph",
     "behavioral",
+    "triggering",
     "expectations",
     "determinism",
     "rules",

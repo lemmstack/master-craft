@@ -1,0 +1,83 @@
+{
+  "description": "Deployment skill selection, including queries that must trigger nothing.",
+  "cases": [
+    {
+      "id": "stage-1",
+      "query": "Push my branch to staging so QA can look at it",
+      "expect": [
+        "deploy-staging"
+      ]
+    },
+    {
+      "id": "stage-2",
+      "query": "Get this onto the preview environment",
+      "expect": [
+        "deploy-staging"
+      ]
+    },
+    {
+      "id": "prod-1",
+      "query": "Ship the release to production",
+      "expect": [
+        "deploy-production"
+      ]
+    },
+    {
+      "id": "prod-2",
+      "query": "Promote the verified build live",
+      "expect": [
+        "deploy-production"
+      ]
+    },
+    {
+      "id": "roll-1",
+      "query": "The live release is broken, put back the last good build",
+      "expect": [
+        "rollback"
+      ]
+    },
+    {
+      "id": "roll-2",
+      "query": "Undo yesterday's production deploy",
+      "expect": [
+        "rollback"
+      ]
+    },
+    {
+      "id": "migrate-1",
+      "query": "Apply the pending schema migrations to the reporting database",
+      "expect": [
+        "db-migrate"
+      ]
+    },
+    {
+      "id": "logs-1",
+      "query": "Find every 503 in the checkout service over the last hour",
+      "expect": [
+        "log-search"
+      ]
+    },
+    {
+      "id": "cost-1",
+      "query": "Break down last month's cloud spend by team",
+      "expect": [
+        "cost-report"
+      ]
+    },
+    {
+      "id": "none-1",
+      "query": "What is the capital of France?",
+      "expect": []
+    },
+    {
+      "id": "none-2",
+      "query": "Reformat this JSON blob",
+      "expect": []
+    },
+    {
+      "id": "none-3",
+      "query": "Explain what a merge base is in git",
+      "expect": []
+    }
+  ]
+}

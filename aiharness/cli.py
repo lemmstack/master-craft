@@ -37,6 +37,7 @@ from aiharness.report.model import (
 )
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
+from aiharness.triggering import COLLISION_THRESHOLD
 
 OK, GATE_FAILED, USAGE_ERROR = 0, 1, 2
 
@@ -588,6 +589,121 @@ def _cmd_behavioral(args) -> int:
     return GATE_FAILED if direction == "degraded" else OK
 
 
+def _cmd_trigger(args) -> int:
+    """Skill selection: static risk always, scored accuracy when recorded.
+
+    The static half needs no model and no network, so it runs on every
+    invocation. The scored half needs recorded selections, which are
+    optional — a repository with no trigger suite still gets the
+    collision analysis, which is the part that catches the most common
+    failure (two skills nobody can tell apart) for free.
+    """
+    from aiharness.triggering import (
+        TriggerCase,
+        analyze_catalog,
+        confusion_pairs,
+        discover_catalog,
+        score_selections,
+    )
+
+    cards = discover_catalog(args.repo)
+    findings = analyze_catalog(cards, collision_threshold=args.collision_threshold)
+    payload: dict = {
+        "catalog": [
+            {"id": card.id, "path": card.path, "description": card.description}
+            for card in cards
+        ],
+        "findings": [finding.as_dict() for finding in findings],
+    }
+
+    if bool(args.cases) != bool(args.selections):
+        print(
+            "error: --cases and --selections are used together; scoring "
+            "needs both the labelled queries and what actually fired",
+            file=sys.stderr,
+        )
+        return USAGE_ERROR
+
+    score = None
+    details: List[dict] = []
+    if args.cases:
+        from aiharness.jsonutil import load_json_file
+
+        try:
+            suite = load_json_file(args.cases)
+            recorded = load_json_file(args.selections)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return USAGE_ERROR
+        raw_cases = suite.get("cases") if isinstance(suite, dict) else None
+        if not isinstance(raw_cases, list) or not raw_cases:
+            print(
+                "error: trigger suite must declare a non-empty 'cases' array",
+                file=sys.stderr,
+            )
+            return USAGE_ERROR
+        if not isinstance(recorded, dict):
+            print(
+                "error: selections must be an object mapping case id to skill ids",
+                file=sys.stderr,
+            )
+            return USAGE_ERROR
+        try:
+            cases = [
+                TriggerCase.from_dict(case, index)
+                for index, case in enumerate(raw_cases)
+            ]
+            score, details = score_selections(cases, recorded)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return USAGE_ERROR
+        payload["score"] = score.as_dict()
+        payload["cases"] = details
+        payload["confusions"] = [
+            {"expected": missed, "fired": spurious, "count": count}
+            for missed, spurious, count in confusion_pairs(details)
+        ]
+
+    if args.json:
+        _print_json(envelope("triggering", payload))
+    else:
+        print(f"Skill catalog: {len(cards)} selectable resource(s)")
+        for finding in findings:
+            location = f" ({finding.path})" if finding.path else ""
+            print(f"[{finding.severity.upper()}] {finding.rule_id}{location} — {finding.message}")
+        if not findings:
+            print("No selection risks found in the catalog.")
+        if score is not None:
+            print(
+                f"Selection over {score.cases} query(ies): "
+                f"precision {score.precision:.2f}, recall {score.recall:.2f}, "
+                f"F1 {score.f1:.2f}, exact match {score.exact_match_rate:.2f}"
+            )
+            for detail in details:
+                if detail["correct"]:
+                    continue
+                problems = []
+                if detail["missed"]:
+                    problems.append(f"missed {detail['missed']}")
+                if detail["spurious"]:
+                    problems.append(f"fired {detail['spurious']}")
+                print(f"  {detail['id']}: {', '.join(problems)}")
+            for confusion in payload["confusions"]:
+                print(
+                    f"  confusion: {confusion['fired']!r} fired where "
+                    f"{confusion['expected']!r} was expected "
+                    f"(x{confusion['count']})"
+                )
+
+    if score is not None and args.min_f1 is not None and score.f1 < args.min_f1:
+        print(
+            f"F1 {score.f1:.2f} is below the floor {args.min_f1:.2f}",
+            file=sys.stderr,
+        )
+        return GATE_FAILED
+    return OK
+
+
 def _print_trace_line(task: dict) -> None:
     """Report structural movement under a task, when there is any.
 
@@ -851,6 +967,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_behavioral.add_argument("--json", action="store_true", help="emit JSON")
     p_behavioral.set_defaults(func=_cmd_behavioral)
+
+    p_trigger = sub.add_parser(
+        "trigger",
+        help="analyze skill selection risk and score recorded selections",
+    )
+    p_trigger.add_argument("--repo", default=".", help="repository root")
+    p_trigger.add_argument(
+        "--cases",
+        help="JSON suite of labelled queries; scores recorded selections when given",
+    )
+    p_trigger.add_argument(
+        "--selections",
+        help="JSON map of case id to the skill ids that fired",
+    )
+    p_trigger.add_argument(
+        "--min-f1",
+        type=float,
+        help="fail when the scored F1 falls below this floor",
+    )
+    p_trigger.add_argument(
+        "--collision-threshold",
+        type=float,
+        default=COLLISION_THRESHOLD,
+        help=(
+            "description overlap above which two skills are reported as "
+            f"competing (default {COLLISION_THRESHOLD})"
+        ),
+    )
+    p_trigger.add_argument("--json", action="store_true", help="emit JSON")
+    p_trigger.set_defaults(func=_cmd_trigger)
 
     p_ci = sub.add_parser("ci", help="evaluate all changed resources vs a base ref")
     p_ci.add_argument("--base", default="origin/main", help="git base ref")

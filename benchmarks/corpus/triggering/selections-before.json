@@ -1,0 +1,35 @@
+{
+  "stage-1": [
+    "deploy-staging",
+    "deploy-production"
+  ],
+  "stage-2": [
+    "deploy-production"
+  ],
+  "prod-1": [
+    "deploy-staging",
+    "deploy-production"
+  ],
+  "prod-2": [
+    "deploy-staging"
+  ],
+  "roll-1": [
+    "rollback",
+    "deploy-production"
+  ],
+  "roll-2": [
+    "rollback"
+  ],
+  "migrate-1": [
+    "db-migrate"
+  ],
+  "logs-1": [
+    "log-search"
+  ],
+  "cost-1": [
+    "cost-report"
+  ],
+  "none-1": [],
+  "none-2": [],
+  "none-3": []
+}
