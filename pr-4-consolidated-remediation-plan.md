@@ -5,14 +5,19 @@ Pull request: [#4 — Extend aiharness to agent, skill, and trace evaluation](ht
 Audited head: `36ac5614809a339195209088f2f0bf5cab5d34af`  
 Audit date: 2026-07-26
 
-> **Reviewed 2026-07-26.** Every code-level finding below was independently
-> reproduced against the audited head; see
-> [`pr-4-plan-audit.md`](pr-4-plan-audit.md) for the verification record and
-> [`pr-4-audit-reproductions.py`](pr-4-audit-reproductions.py) for the
-> executable demonstrations. The review corrected seven requirements — three
-> pointed at the wrong code and two prescribed remedies the code defeats —
-> added findings F26–F35, and added the delivery plan this document lacked.
-> Corrections are marked **[R]** in place.
+> **Reviewed and implemented 2026-07-26.** Every code-level finding below was
+> independently reproduced against the audited head; see
+> [`pr-4-plan-audit.md`](pr-4-plan-audit.md) for the verification record. The
+> review corrected seven requirements — three pointed at the wrong code and
+> two prescribed remedies the code defeats — added findings F26–F35, and added
+> the delivery plan this document lacked. Corrections are marked **[R]**.
+>
+> **F01–F24 and F26–F35 are now closed in code**, with the reproductions
+> converted into `tests/test_review_regressions.py`,
+> `tests/test_stats_oracle.py`, `tests/test_trigger_gate.py`, and
+> `tests/test_collection_hardening.py`. F25 (external validation) is
+> unchanged: it is discharged by collecting evidence, not by writing code, and
+> remains the outstanding gap that bounds what this harness may claim.
 
 ## Decision
 

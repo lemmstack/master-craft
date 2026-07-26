@@ -110,8 +110,21 @@ may be mixed with text assertions in one task.
 | `files_written` | Did it write the file it was supposed to? |
 | `max_total_tokens` / `max_cost_usd` / `max_latency_ms` | Did it stay affordable? |
 
-Budget assertions **skip** rather than pass when the runner recorded no usage.
-A budget that reports PASS on absent data is false assurance.
+Budget assertions are **skipped, and skipped is not passing**. A check reports
+`pass`, `fail`, or `skipped`, and a required check that could not be evaluated
+fails the gate: the run never demonstrated the property, and a merge gate that
+shrugs at missing evidence is not a gate.
+
+Presence is tracked per usage field, so a runner reporting latency and no token
+counts leaves a token budget unverified rather than grading it against a
+fabricated zero. Skipped checks leave the score denominator too — two of five
+assertions evaluated and both passing is 2 of 2, not 2 of 5 — and
+`measurement_coverage()` reports what was actually evaluated, since a clean run
+and an unmetered one otherwise produce the same rate.
+
+This is the one behavior change here that an existing suite can notice. A
+budget that used to report PASS on absent telemetry now fails; declare the
+check optional if you mean to accept the absence.
 
 Unknown assertion keys are rejected when the task suite loads. A silently
 ignored assertion in a merge gate is a gate that passes everything.
@@ -310,8 +323,38 @@ Two guards follow from this:
 
 - a suite with fewer than two tasks reports `effect_ci_informative: false`, and
   its effect interval is a point estimate rather than a confidence interval;
+- a suite where every task moved by the same amount reports it too: that
+  interval is exact and zero-width, which is not the same as precise;
 - `sufficient_evidence` requires both enough discordant tasks to reach `alpha`
   and at least two tasks.
+
+**Families, not task ids.** Tasks that are variations on one underlying
+problem declare a shared `family_id`, and the harness counts families as the
+independent unit. Eight paraphrases of one scenario are eight recordings but
+one observation; counting them as eight is how a suite reaches the
+six-discordant-task floor entirely on clones. Two tasks with identical inputs
+must declare a shared family or the suite is rejected.
+
+## Which question the verdict answers
+
+Two reasonable questions can be asked of the same recordings, and they can
+point in opposite directions:
+
+| Estimand | Question | Test |
+|---|---|---|
+| `task_direction` (default) | On how many tasks did each revision do better? | Exact sign test over task directions |
+| `mean_task_effect` | By how far did the mean per-task score move? | Paired sign-flip permutation |
+
+Nine tasks improving by 0.1 while one collapses by 1.0 favours the candidate
+9:1 on task count and moves the mean *down*. Both readings are defensible; a
+verdict that took its p-value from one and its direction from the other is not.
+
+`--primary-estimand` names the one that decides, and the reported `p_value`,
+`effect`, `direction`, and `significant` all come from that one. Both are
+always computed and both appear under `estimands`, because when they disagree
+that disagreement is the finding — it means a change helped broadly and hurt
+badly somewhere specific, which is worth seeing rather than resolving behind
+the reader's back.
 
 ## Statistical evidence
 
@@ -320,9 +363,19 @@ Two guards follow from this:
 | Baseline/candidate pass rate | Mean of per-task pass rates, weighting every task equally |
 | Effect | Candidate pass rate minus baseline pass rate |
 | Exact sign test over task directions | Uses only discordant tasks |
+| Paired permutation test | Reference distribution for the *mean*, under arbitrary sign assignment |
+| Wilcoxon signed-rank | Graded scores; exact by dynamic programming to 200 tasks, tie-corrected above |
 | Percentile bootstrap interval | Resamples tasks to estimate the mean paired effect interval |
 | Wilson interval | Within-task sampling uncertainty; used only for a single-task suite |
 | Minimum discordant tasks | Explains whether significance was mathematically reachable |
+
+`--alpha` computes the real normal quantile for whatever level you pass, and
+values outside `(0, 1)` are rejected rather than silently replaced.
+
+Sample counts must match between revisions. Truncating to the shorter side
+discarded recordings that were paid for and made the binary and graded paths
+analyze different observations; the reported `samples_per_variant` is the
+suite's floor, with `samples_per_task` giving the full picture.
 
 The bootstrap uses 2,000 iterations and a seed derived from the data, so
 identical inputs produce byte-identical results across runs and hash seeds.
@@ -350,6 +403,11 @@ Both use the task as their unit of analysis, and both need six moved tasks
 before any result can reach `alpha=0.05`.
 
 ## Sweeps over many resources
+
+> **Python-only.** `summarize_sweep` has no CLI surface: a sweep spans several
+> comparisons, and the command line evaluates one at a time. An orchestrator
+> that runs many calls it directly. It is listed here as a library capability,
+> not a shipped command.
 
 Evaluating fifty skills and reporting every one that clears `p <= 0.05`
 manufactures false winners by construction: at fifty tests, two or three
@@ -417,3 +475,26 @@ under the declared settings. It does not establish:
 
 The confidence interval quantifies sampling variation inside the transcript,
 not external validity.
+
+## What is reachable from where
+
+The harness ships three surfaces, and not every capability is on all of them.
+Anything listed as Python-only is a library seam an orchestrator calls, not a
+command — saying so is more useful than implying a `--flag` exists.
+
+| Capability | CLI | Python |
+|---|:---:|:---:|
+| Replay a transcript and gate on it | `aiharness behavioral` | `run_behavioral_eval` |
+| Choose the deciding estimand | `--primary-estimand` | `primary_estimand=` |
+| Report which references the agent opened | `--references` | `reference_usage` |
+| Skill selection risk and floors | `aiharness trigger` | `analyze_catalog`, `trigger_gate` |
+| Query sample-size planning | in the `trigger` payload | `minimum_queries_for` |
+| Collect a transcript from a live model | — | `collect_transcript` |
+| Workspace isolation for side-effecting tasks | — | `WorkspaceCopy` |
+| Cost estimation from token counts | — | `estimate_cost` |
+| FDR control across many comparisons | — | `summarize_sweep` |
+
+Collection is deliberately absent from the CLI. An evaluation that calls a
+model at gate time produces results the reviewer reading the pull request
+cannot reproduce, so the harness records once, commits the transcript, and
+replays it everywhere else.

@@ -22,14 +22,16 @@ pass on the audited head and conclude the defect is absent. Ten further defects
 in the same layers are not in the ledger at all, two of which sit directly on
 top of remedies the plan proposes.
 
-[`pr-4-audit-reproductions.py`](pr-4-audit-reproductions.py) demonstrates
-twenty-two defects and exits non-zero as soon as any stops reproducing. It is
-the oracle this plan was missing: run it before a fix to see the defect, after
-to see it gone.
+A standalone script demonstrated twenty-two of these defects, so each fix had
+an oracle rather than a description. **It has since been converted into
+`tests/test_review_regressions.py` and deleted** — a check that lives outside
+the test suite is a check nobody runs. Each test there names the finding it
+closes and states what the old behavior was.
 
-```
-22 of 22 defects still reproduce.
-```
+> **Status: implemented.** F01–F24 and F26–F35 are closed in this branch; see
+> the commits from `refactor: add tri-state checks…` onward. F25 (external
+> validation) is unchanged and remains the outstanding evidence gap, by
+> design — it is discharged by collecting evidence, not by writing code.
 
 ## What was verified, and how
 
@@ -105,9 +107,20 @@ findings that do let bad changes through.
 
 The plan's "21-task tied-rank case" is real — 58 such cases exist at n=21 with
 two magnitude blocks, e.g. 1 task at |0.5| plus 20 at |0.1|, shipped `p=0.0707`
-against a corrected `p=0.0432`. The plan does not record any of them. Pin the
-simplest: 22 tasks at one tied magnitude, 16 improved and 6 regressed, shipped
-`p=0.0642` versus corrected `p=0.0346`.
+against a corrected `p=0.0432`. The plan does not record any of them.
+
+> **Corrected during implementation.** The figures above compare the shipped
+> approximation against the *tie-corrected approximation*. Once the exact
+> distribution is computed — which is what the fix does, by dynamic
+> programming rather than by enumeration — neither is right. For 22 tasks at
+> one tied magnitude, 16 improved and 6 regressed: shipped `0.0642`,
+> tie-corrected `0.0346`, **exact `0.0525`**. So at that construction the
+> shipped answer and the exact answer agree on the *decision* at
+> `alpha=0.05` while disagreeing on the p-value by 20%, and the tie-corrected
+> approximation would have flipped the gate in the wrong direction. The
+> remedy is the exact test, not the corrected approximation; the tie
+> correction now matters only above 200 tasks, where the exact lattice stops
+> being cheap. Pinned in `tests/test_stats_oracle.py`.
 
 ### C3 — F07 asks for a flag that already exists, and misses the gate that is actually absent
 

@@ -95,26 +95,51 @@ episode and a timeout becomes a `timeout` episode. A collection run that
 crashed on the first bad task would lose every other task's recording, and
 "the agent never terminated" is a result worth having.
 
-## Sandboxing
+## Workspace isolation
 
 Agents that write files need somewhere that is not your working tree.
 
 ```python
-from aiharness.runners import Sandbox
+from aiharness.runners import WorkspaceCopy
 
-with Sandbox(source="fixtures/project") as sandbox:
+with WorkspaceCopy(source="fixtures/project") as workspace:
     episode = runner.run(instructions, task_input)
-    written = sandbox.changed_files()
+    changes = workspace.diff()   # created / modified / deleted / symlinks
 ```
 
-The sandbox copies the source, hands over a path, and reports what changed.
-That diff is the gradeable outcome for a task whose success is "the file now
-says X" — feed it to the `files_written` assertion.
+`collect_transcript(..., workspace_source="fixtures/project")` does this for
+you and records each task's diff in the transcript.
+
+The copy hands over a path and reports what changed. That diff is the
+gradeable outcome for a task whose success is "the file now says X" — feed it
+to the `files_written` assertion.
+
+> **This is not a security boundary.** A temporary directory restricts
+> nothing: code running against it can read any file the process can read,
+> write anywhere on the filesystem, spawn processes, and open sockets. It
+> contains *accidents*, not adversaries. Running an agent you do not trust
+> needs real process or container isolation with a network policy and
+> resource limits, which is yours to supply. The class was called `Sandbox`,
+> which named a guarantee it never made; `Sandbox` remains as an alias.
 
 Cleanup is unconditional, including when the body raises. A half-populated
-sandbox left on disk gets picked up by the next run and quietly contaminates
-it. Change detection uses size alongside mtime, because a same-second rewrite
-of different length is exactly the edit an agent makes.
+copy left on disk gets picked up by the next run and quietly contaminates it.
+Change detection hashes content, so a same-length rewrite inside one
+filesystem timestamp tick is still visible; deletions and symlink targets are
+reported, because "the agent removed the file it was told to update" is an
+outcome a diff over surviving paths cannot see.
+
+## Redaction
+
+Transcripts record tool arguments, tool results, final outputs, and captured
+stderr — which is exactly where an agent's credentials show up — and the
+workflow for using one is to commit it.
+
+`write_transcript` redacts before writing and scans afterwards. Fields whose
+name advertises a secret are dropped, values matching known credential shapes
+are masked wherever they appear, and a payload that still holds one after
+redaction is **not written at all**. Pass `redact_fields=[...]` for names
+specific to your runner.
 
 ## Cost accounting
 
