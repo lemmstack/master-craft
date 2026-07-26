@@ -29,6 +29,10 @@ from aiharness.expectations import load_config, policy_for_path, spec_for_path
 from aiharness.gitdiff import changed_files, git_show, resolve_comparison_base
 from aiharness.orchestrator import evaluate_change, review_resource, run_expectations
 from aiharness.report import render_code_quality, render_junit, render_sarif
+from aiharness.report.evaluation import (
+    reports_from_behavioral,
+    reports_from_triggering,
+)
 from aiharness.report.model import (
     ReportItem,
     ResourceReport,
@@ -551,6 +555,7 @@ def _cmd_behavioral(args) -> int:
     if environment.digest() != Environment().digest():
         result["environment"] = environment.as_dict()
     statistics = result["statistics"]
+    _emit_reports(args, reports_from_behavioral(result))
     if args.json:
         _print_json(envelope("behavioral", result))
     else:
@@ -676,6 +681,8 @@ def _cmd_trigger(args) -> int:
             {"expected": missed, "fired": spurious, "count": count}
             for missed, spurious, count in confusion_pairs(details)
         ]
+
+    _emit_reports(args, reports_from_triggering(payload))
 
     if args.json:
         _print_json(envelope("triggering", payload))
@@ -979,6 +986,19 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p_behavioral.add_argument("--json", action="store_true", help="emit JSON")
+    p_behavioral.add_argument(
+        "--sarif", metavar="PATH", help="write a SARIF 2.1.0 report to PATH"
+    )
+    p_behavioral.add_argument(
+        "--code-quality",
+        metavar="PATH",
+        help="write a GitLab Code Quality report to PATH",
+    )
+    p_behavioral.add_argument(
+        "--junit",
+        metavar="PATH",
+        help="write a JUnit XML report to PATH, one test case per task",
+    )
     p_behavioral.set_defaults(func=_cmd_behavioral)
 
     p_trigger = sub.add_parser(
@@ -1009,6 +1029,19 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p_trigger.add_argument("--json", action="store_true", help="emit JSON")
+    p_trigger.add_argument(
+        "--sarif", metavar="PATH", help="write a SARIF 2.1.0 report to PATH"
+    )
+    p_trigger.add_argument(
+        "--code-quality",
+        metavar="PATH",
+        help="write a GitLab Code Quality report to PATH",
+    )
+    p_trigger.add_argument(
+        "--junit",
+        metavar="PATH",
+        help="write a JUnit XML report to PATH, one test case per query",
+    )
     p_trigger.set_defaults(func=_cmd_trigger)
 
     p_ci = sub.add_parser("ci", help="evaluate all changed resources vs a base ref")

@@ -89,6 +89,12 @@ NAMESPACES: Dict[str, dict] = {
         "pattern": "trigger.<area>.<check>",
         "description": "Skill selection risk carried by frontmatter descriptions",
     },
+    "behavioral": {
+        "owner": "aiharness.report.evaluation",
+        "analysis_type": "behavioral",
+        "pattern": "behavioral.<area>.<check>",
+        "description": "Per-task regressions surfaced from a replayed comparison",
+    },
     "critical": {
         "owner": "aiharness.scorecard",
         "analysis_type": "heuristic",
@@ -190,6 +196,10 @@ _FINDING_RULES: Dict[str, tuple] = {
     "trigger.description.too-short": ("repository", "warning", "description is too short to carry selection signal"),
     "trigger.description.no-distinguishing-terms": ("repository", "warning", "description contains only common words"),
     "trigger.description.collision": ("repository", "warning", "two descriptions overlap enough to compete for the same queries"),
+    "trigger.selection.missed": ("behavioral", "warning", "a skill that should have fired did not"),
+    "trigger.selection.spurious": ("behavioral", "warning", "a skill fired on a query it should not match"),
+    # -- Behavioral replay --------------------------------------------
+    "behavioral.task.regressed": ("behavioral", "error", "assertion pass rate fell for this task"),
     "repo.graph.cycle": ("repository", "warning", "references form a cycle"),
     "repo.graph.chain-too-deep": ("repository", "warning", "reference chain exceeds the configured depth"),
     "repo.graph.orphan-reference": ("repository", "warning", "reference file is not linked from any resource"),

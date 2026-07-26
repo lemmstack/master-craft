@@ -106,6 +106,18 @@ jobs:
           done | sort -u | tee behavioral-proof.txt
           test "$(wc -l < behavioral-proof.txt)" = "1" \
             && echo "Behavioral replay, including its bootstrap interval, is seed-independent."
+      - name: Prove the agent trace replay is stable across hash seeds
+        run: |
+          for seed in 0 1 42; do
+            PYTHONHASHSEED=$seed aiharness behavioral \
+              --baseline benchmarks/corpus/agent/baseline.md \
+              --candidate benchmarks/corpus/agent/candidate.md \
+              --tasks benchmarks/corpus/agent/tasks.json \
+              --transcript benchmarks/corpus/agent/transcript.json --json \
+              | python -c "import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest())"
+          done | sort -u | tee agent-proof.txt
+          test "$(wc -l < agent-proof.txt)" = "1" \
+            && echo "Agent trace replay, including tool-call grading, is seed-independent."
 
   resource-gate:
     name: AI resource quality gate
@@ -147,7 +159,21 @@ jobs:
             --baseline benchmarks/corpus/behavioral/baseline.md \
             --candidate benchmarks/corpus/behavioral/candidate.md \
             --tasks benchmarks/corpus/behavioral/tasks.json \
-            --transcript benchmarks/corpus/behavioral/transcript.json
+            --transcript benchmarks/corpus/behavioral/transcript.json \
+            --junit reports/behavioral-junit.xml
+      - name: Agent trace replay (tool calls, budgets, environment)
+        run: |
+          aiharness behavioral \
+            --baseline benchmarks/corpus/agent/baseline.md \
+            --candidate benchmarks/corpus/agent/candidate.md \
+            --tasks benchmarks/corpus/agent/tasks.json \
+            --transcript benchmarks/corpus/agent/transcript.json \
+            --junit reports/agent-junit.xml
+      - name: Skill selection risk (catalog analysis)
+        run: |
+          aiharness trigger --repo . \
+            --sarif reports/triggering.sarif \
+            --junit reports/triggering-junit.xml
       - name: Machine-readable result
         if: always()
         run: |
