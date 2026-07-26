@@ -137,13 +137,31 @@ jobs:
             --sarif reports/aiharness.sarif \
             --code-quality reports/gl-code-quality-report.json \
             --junit reports/aiharness-junit.xml
+      # Every gate runs before anything that publishes, so a reporting
+      # step cannot decide whether the gates execute at all.
+      - name: Differential repository reference graph
+        run: aiharness graph --base "origin/${{ github.base_ref }}"
+      - name: Behavioral replay (recorded transcript)
+        run: |
+          aiharness behavioral \
+            --baseline benchmarks/corpus/behavioral/baseline.md \
+            --candidate benchmarks/corpus/behavioral/candidate.md \
+            --tasks benchmarks/corpus/behavioral/tasks.json \
+            --transcript benchmarks/corpus/behavioral/transcript.json
       - name: Machine-readable result
         if: always()
         run: |
           aiharness ci --base "origin/${{ github.base_ref }}" --json \
             > reports/aiharness.json || true
+      # Best-effort: publishing needs code scanning enabled on the
+      # repository (Advanced Security, when private) and a token allowed
+      # to write security events, which a fork's read-only token is not.
+      # Where that is unavailable the upload reports "Resource not
+      # accessible by integration"; the findings are still in the job log
+      # and the uploaded reports, so this must not fail the gate.
       - name: Publish findings to code scanning
         if: always() && hashFiles('reports/aiharness.sarif') != ''
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@f09c1c0a94de965c15400f5634aa42fac8fb8f88 # v3.27.5
         with:
           sarif_file: reports/aiharness.sarif
@@ -155,13 +173,4 @@ jobs:
           name: aiharness-reports
           path: reports/
           retention-days: 5
-      - name: Differential repository reference graph
-        run: aiharness graph --base "origin/${{ github.base_ref }}"
-      - name: Behavioral replay (recorded transcript)
-        run: |
-          aiharness behavioral \
-            --baseline benchmarks/corpus/behavioral/baseline.md \
-            --candidate benchmarks/corpus/behavioral/candidate.md \
-            --tasks benchmarks/corpus/behavioral/tasks.json \
-            --transcript benchmarks/corpus/behavioral/transcript.json
 
