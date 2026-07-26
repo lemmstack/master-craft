@@ -124,3 +124,28 @@ behavioral transcript — re-record rather than reinterpret.
 
 The catalog analysis is lexical. Two descriptions that share no vocabulary can
 still compete semantically, and the collision rule will not see it.
+
+## What a catalog pass does and does not verify
+
+Comparing descriptions to each other is not observing a selection. Every
+`trigger` run therefore prints a coverage line naming what it checked, and a
+clean catalog reports "No catalog-level selection risks found" followed by
+"selection behavior is unverified" whenever no recorded selections were
+supplied. The old wording described both runs identically.
+
+Two collision rules run over a catalog:
+
+| Rule | Basis | Catches |
+|---|---|---|
+| `trigger.description.collision` | Token overlap above `--collision-threshold` | Descriptions that reuse each other's words |
+| `trigger.description.semantic-collision` | Head action, object, and environment classes from `aiharness/lexicon.py` | Descriptions that command the same operation in different words |
+
+The second exists because the first scored 0.0 on *"Publishes the current
+release candidate to the live customer-facing environment"* against *"Rolls out
+the verified build so end users receive it in production"* and reported the
+catalog clean — the exact failure this layer exists to catch.
+
+Environment is what keeps it from over-firing: `deploy-staging` and
+`deploy-production` share an action and an object and are precisely the pair a
+well-differentiated catalog should contain, so a run whose two descriptions
+name different environments is not reported.

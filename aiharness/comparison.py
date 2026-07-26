@@ -1,17 +1,27 @@
 """Compare two versions of a resource and reach a verdict.
 
 The verdict is a pure function of the two scorecards, and it answers one
-question only: *did this change make the resource better or worse?* It
-is not a statement about whether the candidate passes policy — a change
-that repairs three of four defects is an improvement even though the
-resource still fails its gate. :func:`aiharness.orchestrator.evaluate_change`
-keeps the two separate as ``direction`` and ``verdict``.
+question only: *which way did the weighted prose score move?* It is not a
+statement about whether the candidate passes policy — a change that
+repairs three of four defects moves upward even though the resource still
+fails its gate. :func:`aiharness.orchestrator.evaluate_change` keeps the
+two separate as ``direction`` and ``verdict``.
 
 - ``improved``  — weighted total rose beyond the neutral band
 - ``degraded``  — weighted total fell beyond the neutral band
 - ``mixed``     — total stayed within the band but individual metrics
                   moved significantly in both directions
 - ``neutral``   — nothing moved significantly
+
+It is also not a statement that the resource got better, and this module
+used to say it was. The metrics are lexical: rewriting every instruction
+in a skill into its destructive opposite leaves the token distribution
+almost untouched and reports ``neutral``, which in a gate is a pass.
+:mod:`aiharness.churn` measures the other half — how much of the operative
+instruction set the edit actually touched — and
+:func:`aiharness.orchestrator.evaluate_change` reports the two together, so
+a movement of nothing across a wholesale rewrite is declared rather than
+returned as a result.
 
 Movement is measured on the uncapped weighted total so that a defect the
 change did not fix cannot flatten the signal (see ``uncapped_total``).

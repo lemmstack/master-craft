@@ -20,6 +20,7 @@ manual for a routine command.
 | Add support for another AI tool | [Provider support](providers.md) | [Python integration](python-api.md) |
 | Interpret a surprising failure | [Troubleshooting](troubleshooting.md) | [CLI reference](cli-reference.md) |
 | Extend the evidence corpus | [Validation and limitations](validation-and-limitations.md) | [Benchmark corpus](../benchmarks/README.md) |
+| Know which layer can decide what | [Evidence model](evidence-model.md) | [Discrimination report](discrimination-report.md) |
 
 ## Mental model
 
@@ -33,12 +34,13 @@ flowchart LR
     D --> F["Decision and artifacts"]
 ```
 
-Three distinctions prevent most misinterpretations:
+Four distinctions prevent most misinterpretations:
 
 | Distinction | Why it matters |
 |---|---|
 | Authoritative finding vs. heuristic metric | A malformed schema can fail validity; a lexical signal normally requests review |
-| Change direction vs. policy verdict | A revision can improve a resource and still fail its absolute floor |
+| Change direction vs. policy verdict | A revision can move the prose score upward and still fail its absolute floor |
+| Prose-signal movement vs. the resource getting better | The metrics are lexical; an instruction and its opposite score alike, so `evidence` reports what the movement rests on |
 | Static analysis vs. behavioral replay | Readability evidence and recorded task performance answer different questions |
 
 ## Reference pages
@@ -54,5 +56,7 @@ Three distinctions prevent most misinterpretations:
 | Recorded task evaluation | [Behavioral evaluation](behavioral-evaluation.md) |
 | Automation and artifacts | [CI and reports](ci-and-reports.md) |
 | Embedding and extension | [Python integration](python-api.md) |
+| Layer boundaries and what none of them decide | [Evidence model](evidence-model.md) |
+| Measured separation per layer | [Discrimination report](discrimination-report.md) |
 | Evidence boundaries | [Validation and limitations](validation-and-limitations.md) |
 | Failure diagnosis | [Troubleshooting](troubleshooting.md) |

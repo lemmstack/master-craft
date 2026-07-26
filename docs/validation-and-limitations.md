@@ -29,7 +29,9 @@ flowchart TD
 | Metamorphic invariants | Direction and attribution obey properties independent of labels | Semantic quality of the underlying metrics |
 | Behavioral transcript | Recorded task outcomes and within-transcript uncertainty | Other models, tasks, settings, or future reruns |
 | Agent trace fixture | Tool-call, budget, and terminal-state grading over recorded episodes | That any live agent behaves as the fixture does |
-| Triggering corpus | That description collisions are detected and that rewriting them can improve recorded selection | A general selection accuracy rate, or semantic collisions sharing no vocabulary |
+| Triggering corpus | That description collisions are detected and that rewriting them can improve recorded selection | A general selection accuracy rate |
+| Adversarial corpus | That constructions the lexical layer cannot rank are declared rather than reported as neutral | That the lexical layer can rank them |
+| Discrimination report | Measured separation per layer over labelled pairs, with intervals | Anything about a model, or about resources not in the corpus |
 
 ## Automated quality gates
 
@@ -46,7 +48,9 @@ The project CI exercises:
 | Agent trace determinism | Identical tool-call grading digest across hash seeds |
 | Resource gate | Changed AI resources against the branch point |
 | Repository graph | Differential full-tree findings |
-| Skill selection risk | Catalog collision and description analysis |
+| Skill selection risk | Catalog collision, class-level collision, and coverage statement |
+| Falsification suite | Semantic inversion, additive padding, cross-vocabulary contradiction, semantic collision |
+| Layer discrimination | Honest coverage 16/16 with zero silent failures, report regenerated and diffed |
 | Report exporters | SARIF, Code Quality, and JUnit structure |
 | Rule catalog | Emitted concrete IDs and generative namespaces are registered |
 | Replay isolation | No core module imports the collection layer |
@@ -137,7 +141,9 @@ labeled good/bad prompts, but they do not validate the semantic detectors.
 | “This change introduced or resolved a covered failure.” | Supported when full Git history and symmetric context are available |
 | “Known mutation and hard-negative fixtures do not regress.” | Supported |
 | “The candidate changed behavior on these recorded tasks.” | Supported, bounded by transcript provenance and statistics |
+| “A change this layer cannot rank is declared rather than passed quietly.” | Supported — honest coverage 16/16, zero silent failures, see the [discrimination report](discrimination-report.md) |
 | “The score proves this instruction is well written.” | Not supported |
+| “The score can tell a correct instruction from its destructive opposite.” | Not supported — measured at 0 of 6 |
 | “The harness predicts downstream agent success generally.” | Not supported |
 | “No finding means the provider format is valid.” | Only when a matching installed adapter is reported |
 
@@ -145,7 +151,9 @@ labeled good/bad prompts, but they do not validate the semantic detectors.
 
 | Area | Limitation |
 |---|---|
-| Heuristic quality | The 14 metrics are lexical; they cannot fully resolve actor intent, pronoun scope, precedence, or semantic consistency |
+| Heuristic quality | The 14 metrics are lexical; they cannot fully resolve actor intent, pronoun scope, precedence, or semantic consistency. Measured: 0 of 6 semantic inversions ranked, 0 of 5 padding pairs |
+| Semantic reach | Contradiction and collision detection use a pinned class table (`aiharness/lexicon.py`), not a model. Vocabulary outside the table classifies as nothing, so misses are the default failure |
+| Score compression | Metric floors put every plausible resource between 90 and 100; grade A is evidence of clean formatting. Recalibration is deferred until the discrimination corpus can drive it |
 | Independent validity | No frozen, independently human-labeled benchmark or inter-rater agreement study exists |
 | Downstream correlation | Static scores have not been shown to correlate with agent task success |
 | Behavioral generalization | Statistics apply only to recorded tasks, outputs, model identity, and settings |
@@ -184,6 +192,8 @@ regression protection, not an objective quality judge.
 | New deterministic rule | Positive unit case, hard negative, stable rule ID |
 | New provider field | Valid and invalid schema cases plus dated standard identity |
 | New metric | Mutation, hard negative, gaming-resistance case, weight rationale |
+| New lexicon class | A positive case and a hard negative in `benchmarks/adversarial/`, plus a `LEXICON_VERSION` bump |
+| New discrimination pair | An oracle independent of the layer under test, and a written rationale |
 | Comparison change | Identity, reversal, symmetry, and attribution invariants |
 | Behavioral procedure change | Versioned provenance and deterministic replay fixture |
 | Report-field change | Exporter tests and schema compatibility review |

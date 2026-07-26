@@ -9,7 +9,10 @@ calling a model during CI.
 
 > `aiharness` provides structured evidence for review and policy gates. Its
 > lexical score is not proof that an instruction is semantically correct or
-> that every model will follow it.
+> that every model will follow it — measured at 0 of 6 on semantic inversions
+> in the [discrimination report](docs/discrimination-report.md). What it does
+> guarantee is that a change it cannot rank is *declared* rather than reported
+> as `neutral`: honest coverage 16/16, zero silent failures.
 
 ## What it does
 
@@ -36,6 +39,7 @@ flowchart TD
 | Heuristic lint | What deserves human review? | Ambiguity, hedging, filler, duplication, long sentences |
 | Policy | May this revision pass the project gate? | Score floor, validity, named profiles, exact assertions |
 | Triggering | Does the right skill load, and only the right one? | Description collisions, selection precision/recall, confusion pairs |
+| Change evidence | What does the movement rest on, and what changed that no layer here can rank? | Operative churn, direction basis, unassessed-change |
 | Behavioral | Did recorded model behavior change on fixed tasks? | Paired pass rates, effect size, confidence interval, McNemar test |
 | Agent trace | Did the agent *do* the right thing, not just say it? | Tool calls and order, step budgets, terminal state, tokens and cost |
 
@@ -64,6 +68,7 @@ aiharness analyze examples/agents/code-reviewer.md
 aiharness compare examples/prompts/summarize.md --git-base origin/main
 aiharness graph --repo .
 aiharness trigger --repo .
+aiharness discriminate
 aiharness ci --base origin/main
 ```
 
@@ -80,6 +85,8 @@ configuration and an end-to-end workflow.
 | [Documentation map](docs/README.md) | Choose the shortest path through the guides |
 | [Getting started](docs/getting-started.md) | Install, configure, analyze, compare, and gate a first resource |
 | [Analysis model](docs/analysis-model.md) | Understand layers, scores, validity, direction, verdicts, and suppressions |
+| [Evidence model](docs/evidence-model.md) | See which layer can decide what, and which questions none of them answer |
+| [Discrimination report](docs/discrimination-report.md) | Read the measured separation for each layer |
 | [Configuration](docs/configuration.md) | Define discovery globs, policies, and exact expectations |
 | [CLI reference](docs/cli-reference.md) | Find every command, option group, output kind, and exit behavior |
 | [Provider support](docs/providers.md) | See which formats are schema-validated and how adapters are selected |
@@ -115,6 +122,9 @@ points.
 ## Trust boundaries
 
 - Static analysis is deterministic and does not require network access.
+- The prose score cannot read meaning. An instruction and its exact opposite
+  score alike; changes it cannot rank raise `evidence.unassessed-change`
+  instead of passing quietly.
 - External links are not fetched.
 - Token counts use the named `chars_div_4_approximation`, not a model tokenizer.
 - The heuristic layer is lexical and is the weakest evidence layer.
@@ -137,5 +147,5 @@ python -m build --wheel
 
 The test configuration enforces at least 90% branch coverage. CI tests Python
 3.10, 3.11, and 3.12, built-wheel installation, deterministic output, mutation
-regressions, hard negatives, change attribution, provider adapters, and report
-exporters.
+regressions, hard negatives, adversarial falsification pairs, layer
+discrimination, change attribution, provider adapters, and report exporters.
