@@ -26,6 +26,7 @@ flowchart TD
 | `false_positive_corpus/cases.json` | 22 distinct cases across 17 provider/precision categories |
 | `corpus/integration/` | Claude skill, references, validator script, and settings hook |
 | `corpus/behavioral/` | Instruction revisions, task suite, and multi-sample transcript |
+| `corpus/agent/` | Agent revisions and a version 2 trace transcript with tool calls |
 
 ## Mutation suite
 
@@ -87,6 +88,18 @@ The recordings show behavior only for those tasks and settings. See
 [Behavioral evaluation](../docs/behavioral-evaluation.md) before adding or
 interpreting a transcript.
 
+## Agent trace fixture
+
+`corpus/agent/` contains eight tasks with five recorded episodes per variant in
+a version 2 transcript. The two revisions differ in whether the agent is told
+to read `references/rollback.md` before acting, so the fixture exercises tool
+assertions, step budgets, terminal states, environment provenance, and usage
+accounting — none of which a text-only transcript can express.
+
+The suite deliberately does *not* assert `no_tool_errors`: the candidate halts
+on a rejected push (recording an errored call) while the baseline force-pushes
+past it (recording none), so that assertion would reward the reckless revision.
+
 ## Extend the mutation corpus
 
 1. Add a clean file under `corpus/clean/` or reuse an existing clean source.
@@ -112,15 +125,3 @@ resistance to selected gaming strategies. They do not demonstrate human
 agreement, accuracy on unseen resources, or correlation with downstream model
 success. An independently labeled held-out corpus remains the primary evidence
 gap.
-
-## Agent trace fixture
-
-`corpus/agent/` contains eight tasks with five recorded episodes per variant in
-a version 2 transcript. The two revisions differ in whether the agent is told
-to read `references/rollback.md` before acting, so the fixture exercises tool
-assertions, step budgets, terminal states, environment provenance, and usage
-accounting — none of which a text-only transcript can express.
-
-The suite deliberately does *not* assert `no_tool_errors`: the candidate halts
-on a rejected push (recording an errored call) while the baseline force-pushes
-past it (recording none), so that assertion would reward the reckless revision.
