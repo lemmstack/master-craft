@@ -8,6 +8,7 @@ from aiharness.graders import (
     episode_pass_rate,
     episode_passes,
     grade_episode,
+    measurement_coverage,
     validate_assertions,
 )
 from aiharness.trace import Episode, Step, ToolCall, Usage, episode_from_text
@@ -111,10 +112,35 @@ class TestToolAssertions:
         }
         assert result_for(grade_episode(ep, spec), "tool_called_with[0]").passed is False
 
-    def test_tool_called_with_stringifies_non_string_arguments(self):
+    def test_a_numeric_argument_is_matched_by_a_numeric_expectation(self):
         ep = episode(tools=[{"name": "Read", "arguments": {"limit": 100}}])
-        spec = {"tool_called_with": [{"name": "Read", "arguments_contain": {"limit": "100"}}]}
+        spec = {"tool_called_with": [{"name": "Read", "arguments_contain": {"limit": 100}}]}
         assert result_for(grade_episode(ep, spec), "tool_called_with[0]").passed is True
+
+    def test_a_numeric_argument_is_not_substring_matched(self):
+        """Rendering numbers to strings made '10' match a recorded 100.
+
+        Numbers compare by equality, so an expectation of 10 does not
+        pass on a limit of 100. Writing the expectation as a string is a
+        type mismatch and also does not match.
+        """
+        ep = episode(tools=[{"name": "Read", "arguments": {"limit": 100}}])
+        near = {"tool_called_with": [{"name": "Read", "arguments_contain": {"limit": 10}}]}
+        assert result_for(grade_episode(ep, near), "tool_called_with[0]").passed is False
+        stringy = {
+            "tool_called_with": [{"name": "Read", "arguments_contain": {"limit": "100"}}]
+        }
+        assert result_for(grade_episode(ep, stringy), "tool_called_with[0]").passed is False
+
+    def test_a_structured_argument_expectation_is_rejected_at_load(self):
+        """Previously reached the matcher and raised TypeError mid-run."""
+        spec = {
+            "tool_called_with": [
+                {"name": "Read", "arguments_contain": {"opts": {"deep": True}}}
+            ]
+        }
+        with pytest.raises(ValueError, match="must be a string, number, or boolean"):
+            validate_assertions(spec)
 
     def test_tool_called_with_ignores_other_tools(self):
         ep = episode(tools=[{"name": "Edit", "arguments": {"path": "a.md"}}])
@@ -184,11 +210,37 @@ class TestBudgets:
 
     def test_unrecorded_usage_skips_rather_than_silently_passing(self):
         """A budget check reporting PASS on absent data is false
-        assurance; the message has to say it was not verified."""
+        assurance; the run never established the property."""
         checks = grade_episode(episode(), {"max_total_tokens": 10})
         check = result_for(checks, "max_total_tokens")
-        assert check.passed is True
-        assert "skipped" in check.message and "unverified" in check.message
+        assert check.status == "skipped"
+        assert check.passed is False
+        assert "unverified" in check.message
+
+    def test_an_unverified_budget_cannot_satisfy_a_gate(self):
+        ep = episode()
+        assert episode_passes(ep, {"max_total_tokens": 10}) is False
+        check = result_for(grade_episode(ep, {"max_total_tokens": 10}), "max_total_tokens")
+        assert check.unverified_requirement is True
+        assert check.satisfies_gate is False
+
+    def test_a_partially_measured_episode_does_not_zero_the_rest(self):
+        """Latency measured, tokens absent: the token budget is
+        unverified rather than graded against a fabricated 0."""
+        ep = episode(usage=Usage(latency_ms=1200))
+        checks = grade_episode(ep, {"max_total_tokens": 100, "max_latency_ms": 5000})
+        assert result_for(checks, "max_total_tokens").status == "skipped"
+        assert result_for(checks, "max_latency_ms").passed is True
+
+    def test_skipped_checks_leave_the_denominator(self):
+        """Two of three assertions evaluated and both passed scores 1.0,
+        not 0.67 — the third was never evaluated either way."""
+        ep = episode(content="hello world")
+        spec = {"must_contain": ["hello"], "must_not_contain": ["zzz"], "max_cost_usd": 1.0}
+        assert episode_pass_rate(ep, spec) == 1.0
+        coverage = measurement_coverage(ep, spec)
+        assert coverage["evaluated"] == 2 and coverage["declared"] == 3
+        assert coverage["unverified_requirements"] == ["max_cost_usd"]
 
     def test_latency_budget_is_graded(self):
         ep = episode(usage=Usage(latency_ms=900))

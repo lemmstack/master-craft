@@ -132,27 +132,51 @@ class Step:
 class Usage:
     """Resource cost of one episode.
 
-    Zeros mean "not recorded" rather than "free". Graders that budget on
-    usage therefore skip rather than pass when a runner did not report
-    it — silently passing an unmeasured budget is worse than no budget.
+    Every field is optional, and ``None`` is the only thing that means
+    "not recorded". The distinction matters because zero is a legitimate
+    measurement — a cached turn really can cost nothing — and collapsing
+    the two lets an unmeasured budget report that a run stayed inside a
+    limit nobody metered.
+
+    Presence is per field rather than per object. A runner that reports
+    latency and no token counts has measured latency and nothing else,
+    so a token budget on that episode is unverified even though the
+    episode carries usage.
     """
 
-    input_tokens: int = 0
-    output_tokens: int = 0
-    latency_ms: int = 0
-    cost_usd: float = 0.0
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    latency_ms: Optional[int] = None
+    cost_usd: Optional[float] = None
 
     @property
-    def total_tokens(self) -> int:
-        return self.input_tokens + self.output_tokens
+    def tokens_measured(self) -> bool:
+        return self.input_tokens is not None or self.output_tokens is not None
+
+    @property
+    def latency_measured(self) -> bool:
+        return self.latency_ms is not None
+
+    @property
+    def cost_measured(self) -> bool:
+        return self.cost_usd is not None
+
+    @property
+    def total_tokens(self) -> Optional[int]:
+        """Combined token count, or ``None`` when neither side was recorded.
+
+        A half-measured episode reports the half it has rather than
+        silently treating the missing side as zero.
+        """
+        if not self.tokens_measured:
+            return None
+        return (self.input_tokens or 0) + (self.output_tokens or 0)
 
     @property
     def recorded(self) -> bool:
-        return bool(
-            self.input_tokens
-            or self.output_tokens
-            or self.latency_ms
-            or self.cost_usd
+        """Whether the runner reported any measurement at all."""
+        return (
+            self.tokens_measured or self.latency_measured or self.cost_measured
         )
 
     @classmethod
@@ -161,28 +185,44 @@ class Usage:
             return cls()
         if not isinstance(data, dict):
             raise TraceError(f"{context}: must be an object")
+        known = {"input_tokens", "output_tokens", "latency_ms", "cost_usd", "total_tokens"}
+        unknown = sorted(set(data) - known)
+        if unknown:
+            raise TraceError(f"{context}: unknown field(s) {unknown}")
+        values = {}
         for key in ("input_tokens", "output_tokens", "latency_ms"):
-            value = data.get(key, 0)
+            if key not in data or data[key] is None:
+                values[key] = None
+                continue
+            value = data[key]
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise TraceError(f"{context}: '{key}' must be a non-negative integer")
-        cost = data.get("cost_usd", 0.0)
-        if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost < 0:
-            raise TraceError(f"{context}: 'cost_usd' must be a non-negative number")
-        return cls(
-            input_tokens=data.get("input_tokens", 0),
-            output_tokens=data.get("output_tokens", 0),
-            latency_ms=data.get("latency_ms", 0),
-            cost_usd=float(cost),
-        )
+            values[key] = value
+        cost = data.get("cost_usd")
+        if cost is not None:
+            if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost < 0:
+                raise TraceError(f"{context}: 'cost_usd' must be a non-negative number")
+            cost = float(cost)
+        return cls(cost_usd=cost, **values)
 
     def as_dict(self) -> dict:
-        return {
-            "input_tokens": self.input_tokens,
-            "output_tokens": self.output_tokens,
-            "total_tokens": self.total_tokens,
-            "latency_ms": self.latency_ms,
-            "cost_usd": round(self.cost_usd, 6),
-        }
+        """Serialize, omitting fields that were never measured.
+
+        An absent key round-trips back to ``None``; writing ``0`` would
+        make the next reader believe a measurement happened.
+        """
+        payload: dict = {}
+        if self.input_tokens is not None:
+            payload["input_tokens"] = self.input_tokens
+        if self.output_tokens is not None:
+            payload["output_tokens"] = self.output_tokens
+        if self.tokens_measured:
+            payload["total_tokens"] = self.total_tokens
+        if self.latency_ms is not None:
+            payload["latency_ms"] = self.latency_ms
+        if self.cost_usd is not None:
+            payload["cost_usd"] = round(self.cost_usd, 6)
+        return payload
 
 
 @dataclass(frozen=True)

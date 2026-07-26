@@ -365,14 +365,23 @@ class TestCostEstimation:
     def test_a_custom_price_table_is_used(self):
         prices = {"m": {"input": 1000.0, "output": 1000.0}}
         assert estimate_cost(
-            Usage(input_tokens=1_000_000), model="m", prices=prices
+            Usage(input_tokens=1_000_000, output_tokens=0), model="m", prices=prices
         ) == pytest.approx(1000.0)
 
     def test_an_unknown_model_falls_back_to_the_default_rate(self):
-        assert estimate_cost(Usage(input_tokens=1_000_000), model="unknown") > 0
+        assert (
+            estimate_cost(Usage(input_tokens=1_000_000, output_tokens=0), model="unknown")
+            > 0
+        )
 
-    def test_zero_usage_costs_nothing(self):
-        assert estimate_cost(Usage()) == 0.0
+    def test_a_measured_zero_costs_nothing(self):
+        assert estimate_cost(Usage(input_tokens=0, output_tokens=0)) == 0.0
+
+    def test_unmeasured_tokens_are_not_estimable(self):
+        """None, not 0.0: an unmetered turn cost an unknown amount, and
+        reporting it as free would let a cost budget pass on it."""
+        assert estimate_cost(Usage()) is None
+        assert estimate_cost(Usage(latency_ms=500)) is None
 
 
 class TestSandboxWithRunner:

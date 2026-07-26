@@ -364,17 +364,25 @@ DEFAULT_PRICES: Dict[str, Dict[str, float]] = {
 
 
 def estimate_cost(
-    usage: Usage, model: str = "default", prices: Optional[Dict[str, Dict[str, float]]] = None
-) -> float:
-    """Estimate USD cost from token counts.
+    usage: Usage,
+    model: str = "default",
+    prices: Optional[Dict[str, Dict[str, float]]] = None,
+) -> Optional[float]:
+    """Estimate USD cost from token counts, or ``None`` if unmeasured.
 
     Used only when a runner reports tokens but not cost. A runner that
     reports its own cost is always preferred — this is arithmetic over a
     price table that goes stale, not a measurement.
+
+    Returns ``None`` rather than ``0.0`` when no token count was
+    recorded. Zero is what a free turn costs; an unmetered turn costs an
+    unknown amount, and a budget must not pass on the difference.
     """
+    if not usage.tokens_measured:
+        return None
     table = prices or DEFAULT_PRICES
     rates = table.get(model, table.get("default", {"input": 0.0, "output": 0.0}))
     return (
-        usage.input_tokens * rates.get("input", 0.0)
-        + usage.output_tokens * rates.get("output", 0.0)
+        (usage.input_tokens or 0) * rates.get("input", 0.0)
+        + (usage.output_tokens or 0) * rates.get("output", 0.0)
     ) / 1_000_000

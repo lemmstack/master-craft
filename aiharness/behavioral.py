@@ -282,8 +282,6 @@ def _variant_trace_summary(episodes: List[Episode]) -> dict:
     counts = [episode.step_count for episode in episodes]
     calls = [len(episode.tool_calls) for episode in episodes]
     tools_used = sorted({name for ep in episodes for name in ep.tool_names})
-    total_tokens = sum(ep.usage.total_tokens for ep in episodes)
-    total_cost = sum(ep.usage.cost_usd for ep in episodes)
     summary = {
         "mean_steps": round(sum(counts) / len(counts), 2) if counts else 0.0,
         "mean_tool_calls": round(sum(calls) / len(calls), 2) if calls else 0.0,
@@ -291,11 +289,25 @@ def _variant_trace_summary(episodes: List[Episode]) -> dict:
         "clean_episodes": sum(1 for ep in episodes if ep.clean),
         "terminal_states": sorted({ep.terminal for ep in episodes}),
     }
-    # Only report usage when a runner actually recorded it; zeros would
-    # read as "free", which is a different claim from "not measured".
-    if any(ep.usage.recorded for ep in episodes):
-        summary["mean_total_tokens"] = round(total_tokens / len(episodes), 1)
-        summary["mean_cost_usd"] = round(total_cost / len(episodes), 6)
+    # Average each metric over the episodes that actually measured it.
+    # Dividing a partial sum by the full episode count silently treats
+    # unmeasured runs as free ones, which pulls the mean toward zero in
+    # proportion to how much telemetry is missing — the reported figure
+    # then looks like a cost improvement caused by the change.
+    measured_tokens = [
+        ep.usage.total_tokens for ep in episodes if ep.usage.tokens_measured
+    ]
+    measured_cost = [ep.usage.cost_usd for ep in episodes if ep.usage.cost_measured]
+    if measured_tokens:
+        summary["mean_total_tokens"] = round(
+            sum(measured_tokens) / len(measured_tokens), 1
+        )
+        summary["token_measurement_coverage"] = (
+            f"{len(measured_tokens)}/{len(episodes)}"
+        )
+    if measured_cost:
+        summary["mean_cost_usd"] = round(sum(measured_cost) / len(measured_cost), 6)
+        summary["cost_measurement_coverage"] = f"{len(measured_cost)}/{len(episodes)}"
     return summary
 
 

@@ -226,14 +226,88 @@ class HarnessConfig:
     policies: dict = field(default_factory=dict)
 
 
-@dataclass
+#: A check either held, did not hold, or could not be evaluated. The third
+#: state is not a passing one: a budget nobody measured is unverified, and
+#: reporting it as PASS is a claim the run never earned.
+CHECK_PASS = "pass"
+CHECK_FAIL = "fail"
+CHECK_SKIPPED = "skipped"
+CHECK_STATES = (CHECK_PASS, CHECK_FAIL, CHECK_SKIPPED)
+
+
+@dataclass(frozen=True)
 class CheckResult:
+    """One expectation's outcome.
+
+    ``status`` is authoritative; ``passed`` is derived and true only for
+    ``CHECK_PASS``, so no consumer can read a skip as a success by
+    treating the boolean as the whole story.
+
+    ``required`` decides what an unverifiable check does to a gate. A
+    required check that could not be evaluated fails closed — the run did
+    not demonstrate the property, and a merge gate that shrugs at missing
+    evidence is not a gate. Declaring a check optional is the deliberate,
+    visible way to accept the absence.
+    """
+
     id: str
-    passed: bool
+    status: str
     message: str
+    required: bool = True
+
+    def __post_init__(self) -> None:
+        if self.status not in CHECK_STATES:
+            raise ValueError(
+                f"check {self.id!r}: unknown status {self.status!r}; "
+                f"known states: {list(CHECK_STATES)}"
+            )
+
+    @classmethod
+    def decide(
+        cls, check_id: str, ok: bool, message: str, required: bool = True
+    ) -> "CheckResult":
+        """Build a pass/fail result from a boolean the caller computed."""
+        return cls(
+            id=check_id,
+            status=CHECK_PASS if ok else CHECK_FAIL,
+            message=message,
+            required=required,
+        )
+
+    @classmethod
+    def skip(cls, check_id: str, message: str, required: bool = True) -> "CheckResult":
+        """Build a result for a check that could not be evaluated."""
+        return cls(id=check_id, status=CHECK_SKIPPED, message=message, required=required)
+
+    @property
+    def passed(self) -> bool:
+        return self.status == CHECK_PASS
+
+    @property
+    def skipped(self) -> bool:
+        return self.status == CHECK_SKIPPED
+
+    @property
+    def unverified_requirement(self) -> bool:
+        """A required property this run did not establish either way."""
+        return self.skipped and self.required
+
+    @property
+    def satisfies_gate(self) -> bool:
+        """Whether this result lets a gate through.
+
+        A skipped *optional* check does; a skipped required one does not.
+        """
+        return self.passed or (self.skipped and not self.required)
 
     def as_dict(self) -> dict:
-        return {"id": self.id, "passed": self.passed, "message": self.message}
+        return {
+            "id": self.id,
+            "status": self.status,
+            "passed": self.passed,
+            "required": self.required,
+            "message": self.message,
+        }
 
 
 def load_config(path: str) -> HarnessConfig:
@@ -382,7 +456,7 @@ def spec_for_path(config: HarnessConfig, path: str) -> Optional[dict]:
 
 
 def _check(check_id: str, passed: bool, ok_msg: str, fail_msg: str) -> CheckResult:
-    return CheckResult(id=check_id, passed=passed, message=ok_msg if passed else fail_msg)
+    return CheckResult.decide(check_id, passed, ok_msg if passed else fail_msg)
 
 
 def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
@@ -419,7 +493,7 @@ def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
                 results.append(
                     CheckResult(
                         id=f"{key}[{i}]",
-                        passed=False,
+                        status=CHECK_FAIL,
                         message=(
                             f"regex pattern is too long "
                             f"({len(pattern)} > {MAX_REGEX_LENGTH} chars)"
@@ -438,7 +512,7 @@ def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
                 results.append(
                     CheckResult(
                         id=f"{key}[{i}]",
-                        passed=False,
+                        status=CHECK_FAIL,
                         message=(
                             f"regex {pattern!r} exceeded the "
                             f"{REGEX_TIMEOUT_SECONDS:g}-second safety limit"
@@ -450,7 +524,7 @@ def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
                 results.append(
                     CheckResult(
                         id=f"{key}[{i}]",
-                        passed=False,
+                        status=CHECK_FAIL,
                         message=f"invalid regex {pattern!r}: {exc}",
                     )
                 )
@@ -509,4 +583,10 @@ def run_expectation_checks(resource: Resource, spec: dict) -> List[CheckResult]:
 
 
 def checks_pass(results: List[CheckResult]) -> bool:
-    return all(c.passed for c in results)
+    """Whether every check lets the gate through.
+
+    A skipped *required* check does not: the run never established the
+    property, and treating unverified as satisfied is how an unmeasured
+    budget comes to report success.
+    """
+    return all(c.satisfies_gate for c in results)

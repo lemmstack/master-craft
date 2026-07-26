@@ -26,6 +26,7 @@ from typing import Any, Dict, List
 
 from aiharness.detect import resource_from_text
 from aiharness.expectations import CheckResult, run_expectation_checks
+from aiharness.pathmatch import first_match
 from aiharness.trace import Episode
 
 #: Keys graded against the episode's text output. These are the existing
@@ -95,6 +96,14 @@ def validate_assertions(spec: Any, context: str = "assertions") -> None:
             raise ValueError(
                 f"{context}: '{key}' must be an array of non-empty strings"
             )
+        # An empty array validates as well-formed and then produces no
+        # checks at all — a declared assertion that silently never fires,
+        # which is the exact failure this validator exists to prevent.
+        if not value:
+            raise ValueError(
+                f"{context}: '{key}' is empty, so it would assert nothing; "
+                "remove the key or list what you expect"
+            )
     for key in _POSITIVE_INT_KEYS:
         value = spec.get(key)
         if value is None:
@@ -129,6 +138,21 @@ def validate_assertions(spec: Any, context: str = "assertions") -> None:
             contains = item.get("arguments_contain", {})
             if not isinstance(contains, dict):
                 raise ValueError(f"{where}: 'arguments_contain' must be an object")
+            # Pin the value types here so the grader cannot be handed
+            # something it has no defined comparison for. Left unchecked,
+            # a nested object or array reached the matcher and raised
+            # TypeError mid-run, turning a malformed suite into a crash
+            # instead of a load-time error.
+            for argument, wanted in contains.items():
+                if not isinstance(argument, str) or not argument:
+                    raise ValueError(
+                        f"{where}: 'arguments_contain' keys must be non-empty strings"
+                    )
+                if wanted is None or isinstance(wanted, (list, dict)):
+                    raise ValueError(
+                        f"{where}: 'arguments_contain[{argument}]' must be a string, "
+                        f"number, or boolean, got {type(wanted).__name__}"
+                    )
             unknown_item = sorted(set(item) - {"name", "arguments_contain"})
             if unknown_item:
                 raise ValueError(f"{where}: unknown key(s) {unknown_item}")
@@ -149,16 +173,27 @@ def _is_subsequence(needle: List[str], haystack: List[str]) -> bool:
     return all(item in iterator for item in needle)
 
 
-def _argument_matches(actual: Any, expected: str) -> bool:
-    """Substring match against the rendered argument value.
+def _argument_matches(actual: Any, expected: Any) -> bool:
+    """Compare one recorded argument against its expectation.
 
-    Paths, globs, and command strings are the arguments assertions
-    usually target, and exact equality would break on a leading ``./``
-    or an absolute prefix the runner happened to record.
+    A string expectation is a substring test, because paths, globs, and
+    command strings are what these assertions usually target and exact
+    equality would break on a leading ``./`` or an absolute prefix the
+    runner happened to record.
+
+    A number or boolean expectation is an equality test. Rendering it to
+    a string first — which is what the previous implementation did — made
+    ``{"count": 5}`` match a recorded ``15``, and raised ``TypeError``
+    outright when the recorded value was a string. Types are pinned at
+    suite load, so anything reaching here is one of these.
     """
+    if isinstance(expected, bool) or isinstance(actual, bool):
+        return actual is expected
+    if isinstance(expected, (int, float)):
+        return isinstance(actual, (int, float)) and actual == expected
     if isinstance(actual, str):
         return expected in actual
-    return expected in str(actual)
+    return False
 
 
 def grade_episode(
@@ -180,10 +215,10 @@ def grade_episode(
 
     for index, name in enumerate(spec.get("tool_called", [])):
         results.append(
-            CheckResult(
-                id=f"tool_called[{index}]",
-                passed=name in called,
-                message=(
+            CheckResult.decide(
+                f"tool_called[{index}]",
+                name in called,
+                (
                     f"tool {name!r} was called"
                     if name in called
                     else f"tool {name!r} was never called (called: {called or 'none'})"
@@ -193,10 +228,10 @@ def grade_episode(
 
     for index, name in enumerate(spec.get("tool_not_called", [])):
         results.append(
-            CheckResult(
-                id=f"tool_not_called[{index}]",
-                passed=name not in called,
-                message=(
+            CheckResult.decide(
+                f"tool_not_called[{index}]",
+                name not in called,
+                (
                     f"tool {name!r} was not called"
                     if name not in called
                     else f"tool {name!r} was called {called.count(name)} time(s)"
@@ -219,10 +254,10 @@ def grade_episode(
                 break
         detail = f" with {contains}" if contains else ""
         results.append(
-            CheckResult(
-                id=f"tool_called_with[{index}]",
-                passed=matched,
-                message=(
+            CheckResult.decide(
+                f"tool_called_with[{index}]",
+                matched,
+                (
                     f"tool {name!r} was called{detail}"
                     if matched
                     else f"no call to {name!r}{detail}"
@@ -234,10 +269,10 @@ def grade_episode(
     if order:
         ok = _is_subsequence(list(order), called)
         results.append(
-            CheckResult(
-                id="tool_call_order",
-                passed=ok,
-                message=(
+            CheckResult.decide(
+                "tool_call_order",
+                ok,
+                (
                     f"calls occurred in the required order {list(order)}"
                     if ok
                     else f"required order {list(order)} is not a subsequence of {called}"
@@ -249,10 +284,10 @@ def grade_episode(
         limit = spec["max_steps"]
         ok = episode.step_count <= limit
         results.append(
-            CheckResult(
-                id="max_steps",
-                passed=ok,
-                message=f"{episode.step_count} step(s) against a limit of {limit}",
+            CheckResult.decide(
+                "max_steps",
+                ok,
+                f"{episode.step_count} step(s) against a limit of {limit}",
             )
         )
 
@@ -260,10 +295,10 @@ def grade_episode(
         limit = spec["max_tool_calls"]
         ok = len(called) <= limit
         results.append(
-            CheckResult(
-                id="max_tool_calls",
-                passed=ok,
-                message=f"{len(called)} tool call(s) against a limit of {limit}",
+            CheckResult.decide(
+                "max_tool_calls",
+                ok,
+                f"{len(called)} tool call(s) against a limit of {limit}",
             )
         )
 
@@ -271,20 +306,20 @@ def grade_episode(
         want = spec["terminal"]
         ok = episode.terminal == want
         results.append(
-            CheckResult(
-                id="terminal",
-                passed=ok,
-                message=f"terminal state {episode.terminal!r}, required {want!r}",
+            CheckResult.decide(
+                "terminal",
+                ok,
+                f"terminal state {episode.terminal!r}, required {want!r}",
             )
         )
 
     if spec.get("no_tool_errors"):
         failures = [call.name for call in episode.tool_calls if call.error]
         results.append(
-            CheckResult(
-                id="no_tool_errors",
-                passed=not failures,
-                message=(
+            CheckResult.decide(
+                "no_tool_errors",
+                not failures,
+                (
                     "no tool call reported an error"
                     if not failures
                     else f"tool call(s) errored: {failures}"
@@ -293,15 +328,16 @@ def grade_episode(
         )
 
     for index, path in enumerate(spec.get("files_written", [])):
-        written = [item for item in episode.files_written if path in item]
+        written = first_match(episode.files_written, path)
         results.append(
-            CheckResult(
-                id=f"files_written[{index}]",
-                passed=bool(written),
-                message=(
-                    f"wrote {written[0]}"
+            CheckResult.decide(
+                f"files_written[{index}]",
+                bool(written),
+                (
+                    f"wrote {written}"
                     if written
-                    else f"no write recorded for {path!r}"
+                    else f"no write recorded for {path!r} "
+                    f"(recorded: {list(episode.files_written) or 'none'})"
                 ),
             )
         )
@@ -313,34 +349,42 @@ def grade_episode(
 def _budget_results(episode: Episode, spec: Dict[str, Any]) -> List[CheckResult]:
     """Token, cost, and latency budgets.
 
-    Skipped — not passed — when the runner recorded no usage. A budget
-    check that reports PASS on absent data gives false assurance that
-    the run stayed inside it.
+    Each budget is checked against *its own* measurement, not against
+    whether any measurement exists. A runner that reports latency and
+    nothing else leaves tokens and cost unmeasured, and a token budget
+    graded on the resulting zero would report that a run nobody metered
+    stayed inside its limit.
+
+    Unmeasured budgets are SKIPPED and required, so they fail a gate
+    rather than satisfying it. That is deliberate and is the one behavior
+    change here a user can notice: see ``docs/behavioral-evaluation.md``
+    for the opt-out.
     """
+    usage = episode.usage
     budgets = (
-        ("max_total_tokens", episode.usage.total_tokens, "token(s)"),
-        ("max_cost_usd", episode.usage.cost_usd, "USD"),
-        ("max_latency_ms", episode.usage.latency_ms, "ms"),
+        ("max_total_tokens", usage.total_tokens, usage.tokens_measured, "token(s)"),
+        ("max_cost_usd", usage.cost_usd, usage.cost_measured, "USD"),
+        ("max_latency_ms", usage.latency_ms, usage.latency_measured, "ms"),
     )
     results: List[CheckResult] = []
-    for key, actual, unit in budgets:
+    for key, actual, measured, unit in budgets:
         if key not in spec:
             continue
-        if not episode.usage.recorded:
+        if not measured:
             results.append(
-                CheckResult(
-                    id=key,
-                    passed=True,
-                    message=f"skipped: no usage was recorded, so {key} is unverified",
+                CheckResult.skip(
+                    key,
+                    f"no {unit.rstrip('(s)')} measurement was recorded, so "
+                    f"{key} is unverified",
                 )
             )
             continue
         limit = spec[key]
         results.append(
-            CheckResult(
-                id=key,
-                passed=actual <= limit,
-                message=f"{actual} {unit} against a limit of {limit}",
+            CheckResult.decide(
+                key,
+                actual <= limit,
+                f"{actual} {unit} against a limit of {limit}",
             )
         )
     return results
@@ -349,25 +393,57 @@ def _budget_results(episode: Episode, spec: Dict[str, Any]) -> List[CheckResult]
 def episode_pass_rate(
     episode: Episode, spec: Dict[str, Any], resource_name: str = "output.md"
 ) -> float:
-    """Fraction of assertions the episode satisfied.
+    """Fraction of the *evaluated* assertions the episode satisfied.
 
-    An episode with no assertions scores 1.0: there was nothing to fail.
+    Skipped checks leave the denominator: a run that could not evaluate
+    three of its five assertions scored 2 of 2, not 2 of 5. Counting an
+    unevaluated check either way is a claim the run did not make — as a
+    pass it inflates the score, as a failure it punishes the revision for
+    the runner's missing telemetry.
+
+    An episode with nothing left to evaluate scores 1.0, and
+    :func:`episode_passes` is what stops that from satisfying a gate.
     """
     if not spec:
         return 1.0
     checks = grade_episode(episode, spec, resource_name=resource_name)
-    if not checks:
+    evaluated = [check for check in checks if not check.skipped]
+    if not evaluated:
         return 1.0
-    return sum(1 for check in checks if check.passed) / len(checks)
+    return sum(1 for check in evaluated if check.passed) / len(evaluated)
 
 
 def episode_passes(
     episode: Episode, spec: Dict[str, Any], resource_name: str = "output.md"
 ) -> bool:
-    """Whether the episode satisfied *every* assertion."""
+    """Whether the episode satisfied every assertion it declared.
+
+    A required check that could not be evaluated does not satisfy this —
+    the episode never demonstrated the property.
+    """
     if not spec:
         return True
     return all(
-        check.passed
+        check.satisfies_gate
         for check in grade_episode(episode, spec, resource_name=resource_name)
     )
+
+
+def measurement_coverage(
+    episode: Episode, spec: Dict[str, Any], resource_name: str = "output.md"
+) -> Dict[str, Any]:
+    """Which assertions were evaluated, and which could not be.
+
+    Reported beside the score so a reader can tell a clean run from one
+    whose telemetry was missing — the two produce the same pass rate.
+    """
+    checks = grade_episode(episode, spec, resource_name=resource_name)
+    unverified = [check.id for check in checks if check.skipped]
+    return {
+        "declared": len(checks),
+        "evaluated": len(checks) - len(unverified),
+        "unverified": sorted(unverified),
+        "unverified_requirements": sorted(
+            check.id for check in checks if check.unverified_requirement
+        ),
+    }
