@@ -16,6 +16,7 @@ from aiharness.triggering import (
     confusion_pairs,
     discover_catalog,
     jaccard,
+    load_selections,
     minimum_queries_for,
     score_selections,
 )
@@ -197,12 +198,25 @@ class TestScoring:
         with pytest.raises(ValueError, match="no recorded selection"):
             score_selections(cases, {})
 
-    def test_empty_suite_does_not_divide_by_zero(self):
+    def test_an_empty_suite_reports_undefined_rather_than_perfect(self):
+        """Returning 1.0 on a zero denominator is how a selector that
+        fires nothing clears a precision floor: it is never wrong
+        because it never answers."""
         score = TriggerScore(0, 0, 0, 0, 0)
-        assert score.precision == 1.0
-        assert score.recall == 1.0
+        assert score.precision is None
+        assert score.recall is None
+        assert score.f1 is None
         assert score.exact_match_rate == 0.0
-        assert score.f1 == 1.0
+
+    def test_a_selector_that_fires_nothing_has_undefined_precision(self):
+        score = TriggerScore(
+            cases=5, true_positives=0, false_positives=0, false_negatives=5,
+            exact_matches=0,
+        )
+        assert score.fired_nothing is True
+        assert score.precision is None
+        assert score.recall == 0.0
+        assert score.f1 is None
 
     def test_f1_is_zero_when_both_sides_are_zero(self):
         score = TriggerScore(cases=1, true_positives=0, false_positives=1,
@@ -260,15 +274,19 @@ class TestPairedOutcomes:
             TriggerCase.from_dict(case, index)
             for index, case in enumerate(suite["cases"])
         ]
-        before = json.loads(
-            (CORPUS / "selections-before.json").read_text(encoding="utf-8")
+        before = load_selections(
+            json.loads((CORPUS / "selections-before.json").read_text(encoding="utf-8")),
+            cases,
         )
-        after = json.loads(
-            (CORPUS / "selections-after.json").read_text(encoding="utf-8")
+        after = load_selections(
+            json.loads((CORPUS / "selections-after.json").read_text(encoding="utf-8")),
+            cases,
         )
-        baseline = [[value] for value in case_outcomes(cases, before)]
-        candidate = [[value] for value in case_outcomes(cases, after)]
-        stats = summarize_paired(baseline, candidate)
+        # No re-wrapping: case_outcomes returns the shape the statistics
+        # document, one query as one unit with one recorded outcome.
+        stats = summarize_paired(
+            case_outcomes(cases, before), case_outcomes(cases, after)
+        )
         assert stats.effect > 0
         assert stats.tasks == len(cases)
 
@@ -288,10 +306,18 @@ class TestCorpus:
             for index, case in enumerate(suite["cases"])
         ]
         before, _ = score_selections(
-            cases, json.loads((CORPUS / "selections-before.json").read_text("utf-8"))
+            cases,
+            load_selections(
+                json.loads((CORPUS / "selections-before.json").read_text("utf-8")),
+                cases,
+            ),
         )
         after, _ = score_selections(
-            cases, json.loads((CORPUS / "selections-after.json").read_text("utf-8"))
+            cases,
+            load_selections(
+                json.loads((CORPUS / "selections-after.json").read_text("utf-8")),
+                cases,
+            ),
         )
         assert after.f1 > before.f1
         assert after.exact_match_rate > before.exact_match_rate
@@ -406,12 +432,15 @@ class TestTriggerCLI:
         assert "mapping case id" in capsys.readouterr().err
 
     def test_missing_recording_is_reported(self, tmp_path, capsys):
+        """Scoring an unrecorded query as "selected nothing" would let an
+        incomplete transcript look like a precision win."""
         selections = tmp_path / "sel.json"
         selections.write_text(json.dumps({"stage-1": []}), encoding="utf-8")
         code = main(
             [
                 "trigger",
-                "--repo", ".",
+                "--repo", str(CORPUS / "after"),
+                "--exclude", "none",
                 "--cases", str(CORPUS / "cases.json"),
                 "--selections", str(selections),
             ]

@@ -42,7 +42,7 @@ from aiharness.report.model import (
 )
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
-from aiharness.triggering import COLLISION_THRESHOLD
+from aiharness.triggering import COLLISION_THRESHOLD, DEFAULT_CATALOG_EXCLUDES
 
 OK, GATE_FAILED, USAGE_ERROR = 0, 1, 2
 
@@ -557,6 +557,7 @@ def _cmd_behavioral(args) -> int:
             artifacts_path=args.artifacts,
             alpha=args.alpha,
             decision_rule="significance" if args.require_significance else "auto",
+            primary_estimand=args.primary_estimand,
         )
     except (TranscriptError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -574,6 +575,27 @@ def _cmd_behavioral(args) -> int:
     result["transcript_version"] = transcript_version
     if environment.digest() != Environment().digest():
         result["environment"] = environment.as_dict()
+    if args.references:
+        # repograph answers whether a reference is *linked*; only a trace
+        # says whether the agent ever opened it. A reference nobody opens
+        # is not progressive disclosure, it is dead weight that still
+        # costs review attention and still drifts.
+        from aiharness.triggering import reference_usage
+
+        result["reference_usage"] = {
+            variant: reference_usage(
+                [
+                    episode
+                    for task in tasks
+                    for episode in model_fn(instructions, task.input)
+                ],
+                list(args.references),
+            )
+            for variant, instructions in (
+                ("baseline", baseline_instructions),
+                ("candidate", candidate_instructions),
+            )
+        }
     statistics = result["statistics"]
     _emit_reports(args, reports_from_behavioral(result))
     if args.json:
@@ -645,10 +667,17 @@ def _cmd_trigger(args) -> int:
         analyze_catalog,
         confusion_pairs,
         discover_catalog,
+        load_selections,
+        minimum_queries_for,
         score_selections,
+        trigger_gate,
     )
 
-    cards = discover_catalog(args.repo)
+    cards = discover_catalog(
+        args.repo,
+        include=tuple(args.include or ()),
+        exclude=tuple(args.exclude) if args.exclude else DEFAULT_CATALOG_EXCLUDES,
+    )
     findings = analyze_catalog(cards, collision_threshold=args.collision_threshold)
     payload: dict = {
         "catalog": [
@@ -695,7 +724,16 @@ def _cmd_trigger(args) -> int:
                 TriggerCase.from_dict(case, index)
                 for index, case in enumerate(raw_cases)
             ]
-            score, details = score_selections(cases, recorded)
+            duplicate_ids = sorted(
+                {case.id for case in cases if [c.id for c in cases].count(case.id) > 1}
+            )
+            if duplicate_ids:
+                raise ValueError(
+                    f"duplicate query id(s) {duplicate_ids}; a recorded "
+                    "selection cannot say which query it belongs to"
+                )
+            selections = load_selections(recorded, cases, cards)
+            score, details = score_selections(cases, selections)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return USAGE_ERROR
@@ -706,6 +744,33 @@ def _cmd_trigger(args) -> int:
             for missed, spurious, count in confusion_pairs(details)
         ]
 
+    try:
+        decision = trigger_gate(
+            findings,
+            score,
+            fail_on_severity=args.fail_on_severity,
+            min_f1=args.min_f1,
+            min_exact_match=args.min_exact_match,
+            min_precision=args.min_precision,
+            min_recall=args.min_recall,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+    payload["gate"] = decision.as_dict()
+    if score is not None:
+        # Answers "is this suite anywhere near big enough" before anyone
+        # invests in growing it, which is cheap to act on early and
+        # expensive to discover late.
+        payload["planning"] = {
+            "queries": score.cases,
+            "queries_needed_for_a_10_point_margin": minimum_queries_for(0.10),
+            "queries_needed_for_a_5_point_margin": minimum_queries_for(0.05),
+        }
+
+    # Policy is evaluated before anything renders, so the exit status,
+    # the console, JUnit, SARIF, and Code Quality all describe the same
+    # decision rather than each deriving one.
     _emit_reports(args, reports_from_triggering(payload))
 
     if args.json:
@@ -718,11 +783,21 @@ def _cmd_trigger(args) -> int:
         if not findings:
             print("No selection risks found in the catalog.")
         if score is not None:
+            def _fmt(value):
+                return "undefined" if value is None else f"{value:.2f}"
+
             print(
                 f"Selection over {score.cases} query(ies): "
-                f"precision {score.precision:.2f}, recall {score.recall:.2f}, "
-                f"F1 {score.f1:.2f}, exact match {score.exact_match_rate:.2f}"
+                f"precision {_fmt(score.precision)}, "
+                f"recall {_fmt(score.recall)}, "
+                f"F1 {_fmt(score.f1)}, "
+                f"exact match {score.exact_match_rate:.2f}"
             )
+            if score.fired_nothing:
+                print(
+                    "  the selector fired nothing, so precision is undefined "
+                    "rather than perfect"
+                )
             for detail in details:
                 if detail["correct"]:
                     continue
@@ -739,13 +814,11 @@ def _cmd_trigger(args) -> int:
                     f"(x{confusion['count']})"
                 )
 
-    if score is not None and args.min_f1 is not None and score.f1 < args.min_f1:
-        print(
-            f"F1 {score.f1:.2f} is below the floor {args.min_f1:.2f}",
-            file=sys.stderr,
-        )
-        return GATE_FAILED
-    return OK
+    if not args.json:
+        print(f"Gate: {decision.status.upper()} — {decision.reason}")
+    if not decision.passed:
+        print(decision.reason, file=sys.stderr)
+    return decision.exit_code
 
 
 def _print_trace_line(task: dict) -> None:
@@ -1009,6 +1082,24 @@ def build_parser() -> argparse.ArgumentParser:
             "difference is significant; otherwise report inconclusive"
         ),
     )
+    p_behavioral.add_argument(
+        "--references",
+        action="append",
+        metavar="PATH",
+        help=(
+            "report whether the agent actually opened this reference "
+            "(repeatable); a reference nobody reads is dead weight"
+        ),
+    )
+    p_behavioral.add_argument(
+        "--primary-estimand",
+        choices=("task_direction", "mean_task_effect"),
+        default="task_direction",
+        help=(
+            "which question the verdict answers: how many tasks each "
+            "revision won (default), or how far the mean moved"
+        ),
+    )
     p_behavioral.add_argument("--json", action="store_true", help="emit JSON")
     p_behavioral.add_argument(
         "--sarif", metavar="PATH", help="write a SARIF 2.1.0 report to PATH"
@@ -1042,6 +1133,45 @@ def build_parser() -> argparse.ArgumentParser:
         "--min-f1",
         type=float,
         help="fail when the scored F1 falls below this floor",
+    )
+    p_trigger.add_argument(
+        "--min-exact-match",
+        type=float,
+        help=(
+            "fail when the exact-match rate falls below this floor; preferred "
+            "over --min-precision, which is undefined when nothing fires"
+        ),
+    )
+    p_trigger.add_argument(
+        "--min-precision",
+        type=float,
+        help="fail when precision falls below this floor",
+    )
+    p_trigger.add_argument(
+        "--min-recall",
+        type=float,
+        help="fail when recall falls below this floor",
+    )
+    p_trigger.add_argument(
+        "--fail-on-severity",
+        choices=("error", "warning", "info", "never"),
+        default="error",
+        help="catalog finding severity that fails the gate (default: error)",
+    )
+    p_trigger.add_argument(
+        "--include",
+        action="append",
+        metavar="GLOB",
+        help="restrict the catalog to paths matching GLOB (repeatable)",
+    )
+    p_trigger.add_argument(
+        "--exclude",
+        action="append",
+        metavar="GLOB",
+        help=(
+            "drop catalog paths matching GLOB (repeatable); defaults to "
+            f"{list(DEFAULT_CATALOG_EXCLUDES)}"
+        ),
     )
     p_trigger.add_argument(
         "--collision-threshold",

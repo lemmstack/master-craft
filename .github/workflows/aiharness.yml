@@ -169,11 +169,36 @@ jobs:
             --tasks benchmarks/corpus/agent/tasks.json \
             --transcript benchmarks/corpus/agent/transcript.json \
             --junit reports/agent-junit.xml
-      - name: Skill selection risk (catalog analysis)
+      - name: Skill selection risk (repository catalog)
         run: |
           aiharness trigger --repo . \
+            --fail-on-severity error \
             --sarif reports/triggering.sarif \
             --junit reports/triggering-junit.xml
+      # The scored half, with explicit floors. Without --cases the
+      # command only lints descriptions, which cannot fail on the
+      # accuracy this layer exists to measure.
+      - name: Skill selection accuracy (scored, with floors)
+        run: |
+          aiharness trigger --repo benchmarks/corpus/triggering/after \
+            --exclude none \
+            --cases benchmarks/corpus/triggering/cases.json \
+            --selections benchmarks/corpus/triggering/selections-after.json \
+            --min-exact-match 0.80 --min-f1 0.90 \
+            --junit reports/triggering-scored-junit.xml
+      # A gate nobody has watched fail is a gate nobody knows works. The
+      # pre-rewrite catalog must be rejected by the same floors.
+      - name: Bad control — the pre-rewrite catalog must fail its floors
+        run: |
+          if aiharness trigger --repo benchmarks/corpus/triggering/before \
+               --exclude none \
+               --cases benchmarks/corpus/triggering/cases.json \
+               --selections benchmarks/corpus/triggering/selections-before.json \
+               --min-exact-match 0.80; then
+            echo "::error::the deliberately bad trigger fixture passed its floors"
+            exit 1
+          fi
+          echo "bad control rejected as intended"
       - name: Machine-readable result
         if: always()
         run: |

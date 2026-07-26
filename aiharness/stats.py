@@ -959,4 +959,7 @@ def summarize_paired(
         estimands=estimands,
         primary_estimand=primary_estimand,
         samples_per_task=samples_per_task,
+        # The named test is the primary estimand's, so a reader cannot
+        # be shown one test's name beside another test's p-value.
+        test=primary.test,
     )

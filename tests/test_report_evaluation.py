@@ -164,7 +164,9 @@ class TestTriggeringReports:
             TriggerCase,
             analyze_catalog,
             discover_catalog,
+            load_selections,
             score_selections,
+            trigger_gate,
         )
 
         cards = discover_catalog(str(TRIGGER / "before"))
@@ -174,14 +176,20 @@ class TestTriggeringReports:
             TriggerCase.from_dict(case, index)
             for index, case in enumerate(suite["cases"])
         ]
-        selections = json.loads(
-            (TRIGGER / "selections-before.json").read_text(encoding="utf-8")
+        selections = load_selections(
+            json.loads(
+                (TRIGGER / "selections-before.json").read_text(encoding="utf-8")
+            ),
+            cases,
+            cards,
         )
         score, details = score_selections(cases, selections)
+        decision = trigger_gate(findings, score, min_exact_match=0.8)
         return {
             "findings": [finding.as_dict() for finding in findings],
             "score": score.as_dict(),
             "cases": details,
+            "gate": decision.as_dict(),
         }
 
     def test_catalog_findings_attach_to_the_offending_file(self):
@@ -283,24 +291,40 @@ class TestCLIExports:
         assert suite.get("tests") == "11"
         assert json.loads((tmp_path / "s.sarif").read_text())["version"] == "2.1.0"
 
-    def test_trigger_writes_reports_with_query_test_cases(self, tmp_path):
-        code = main(
+    def _trigger(self, tmp_path, extra=()):
+        return main(
             [
                 "trigger",
                 "--repo", str(TRIGGER / "before"),
+                "--exclude", "none",
                 "--cases", str(TRIGGER / "cases.json"),
                 "--selections", str(TRIGGER / "selections-before.json"),
                 "--junit", str(tmp_path / "j.xml"),
                 "--sarif", str(tmp_path / "s.sarif"),
+                *extra,
             ]
         )
-        assert code == 0
+
+    def test_query_rows_are_advisory_when_the_suite_met_its_gate(self, tmp_path):
+        """No floors were asked for, so nothing can fall below one. A
+        failing JUnit case beside a zero exit code is the disagreement
+        the shared decision exists to prevent."""
+        code = self._trigger(tmp_path)
         suite = ET.parse(tmp_path / "j.xml").getroot()
-        assert suite.get("failures") == "5"
+        assert code == 0
+        assert suite.get("failures") == "0"
         names = {case.get("name") for case in suite.findall("testcase")}
         assert "query/stage-1" in names
         results = json.loads((tmp_path / "s.sarif").read_text())["runs"][0]["results"]
         assert results
+
+    def test_query_rows_fail_when_the_suite_misses_its_floor(self, tmp_path):
+        """Once the run has failed, the wrong queries are exactly what a
+        reviewer needs pointed at."""
+        code = self._trigger(tmp_path, ["--min-exact-match", "0.8"])
+        suite = ET.parse(tmp_path / "j.xml").getroot()
+        assert code == 1
+        assert int(suite.get("failures")) >= 5
 
     def test_reports_are_written_even_without_a_scored_suite(self, tmp_path):
         code = main(

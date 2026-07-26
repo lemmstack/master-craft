@@ -27,12 +27,16 @@ general no matter how confident its numbers look.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from aiharness.findings import Finding, sort_findings
+from aiharness.gate import GateDecision
+from aiharness.stats import validate_unit_interval
 
 #: Words carrying no selective signal. A description built only from
 #: these matches every query and distinguishes nothing.
@@ -88,21 +92,40 @@ class SkillCard:
 #: carry the same risk, so they share the catalog.
 _CATALOG_PATTERNS = (
     "**/SKILL.md",
-    "**/skills/**/*.md",
     "**/agents/*.md",
     "**/commands/*.md",
-    ".claude/skills/**/*.md",
     ".claude/agents/*.md",
     ".claude/commands/*.md",
 )
 
+#: Directories holding a skill's *supporting* files. Their contents load
+#: after the skill fires and are never offered to the selector, so
+#: cataloguing them invents competitors that could not have been chosen.
+#: The ``**/skills/**/*.md`` pattern used to sweep every one of them in.
+_NOT_SELECTABLE = ("references", "reference", "scripts", "assets")
 
-def discover_catalog(root_dir: str) -> List[SkillCard]:
+#: Directories excluded by default. Benchmark fixtures deliberately
+#: contain colliding descriptions — that is what they are for — and
+#: reporting them as findings against the repository that ships them
+#: makes the catalog gate permanently, uselessly red.
+DEFAULT_CATALOG_EXCLUDES = ("benchmarks/**", "**/node_modules/**", "**/.venv/**")
+
+
+def discover_catalog(
+    root_dir: str,
+    include: Sequence[str] = (),
+    exclude: Sequence[str] = DEFAULT_CATALOG_EXCLUDES,
+) -> List[SkillCard]:
     """Build a catalog from every description-bearing resource in a tree.
 
     Reads only frontmatter, because that is all a selector sees. A file
     without a ``description`` is skipped rather than added with an empty
     one: it is not offering itself for selection, so it cannot collide.
+
+    ``include`` narrows discovery to the given globs; ``exclude`` drops
+    matches. Both matter for the gate to mean anything — a repository
+    that ships trigger fixtures would otherwise report its own test data
+    as a catalog defect.
     """
     import fnmatch
     from pathlib import Path
@@ -117,6 +140,12 @@ def discover_catalog(root_dir: str) -> List[SkillCard]:
             continue
         rel = path.relative_to(root).as_posix()
         if not any(fnmatch.fnmatch(rel, pattern) for pattern in _CATALOG_PATTERNS):
+            continue
+        if any(part in _NOT_SELECTABLE for part in path.relative_to(root).parts[:-1]):
+            continue
+        if include and not any(fnmatch.fnmatch(rel, pattern) for pattern in include):
+            continue
+        if any(fnmatch.fnmatch(rel, pattern) for pattern in exclude):
             continue
         if rel in seen:
             continue
@@ -172,6 +201,38 @@ def analyze_catalog(
     describes the skill's subject without saying when to use it.
     """
     findings: List[Finding] = []
+    validate_unit_interval(collision_threshold, "collision_threshold")
+
+    # Duplicate identity first: two resources answering to one id make
+    # every selection ambiguous, and the recorded selection cannot say
+    # which one fired. Reported as an identity error rather than as a
+    # 100%-overlap collision between a card and itself, which is what the
+    # pairwise pass below produced and which no description rewrite could
+    # ever fix.
+    by_id: Dict[str, List[SkillCard]] = {}
+    for card in cards:
+        by_id.setdefault(card.id, []).append(card)
+    duplicates = {
+        card_id for card_id, group in by_id.items() if len(group) > 1
+    }
+    for card_id in sorted(duplicates):
+        group = by_id[card_id]
+        paths = sorted(str(card.path) for card in group)
+        for card in group[1:]:
+            findings.append(
+                _finding(
+                    "trigger.catalog.duplicate-id",
+                    "error",
+                    f"{len(group)} selectable resources share the id "
+                    f"{card_id!r} ({', '.join(paths)}); a recorded selection "
+                    "cannot say which one fired",
+                    card.path,
+                    remediation=(
+                        "Give each resource a unique 'name', or scope them so "
+                        "only one is discoverable"
+                    ),
+                )
+            )
 
     for card in cards:
         words = card.description.split()
@@ -212,9 +273,13 @@ def analyze_catalog(
             )
 
     # Pairwise collisions. Reported once per pair, on the later path, so a
-    # catalog does not produce two findings for one problem.
+    # catalog does not produce two findings for one problem. Cards that
+    # share an id are skipped: that is the identity error above, and
+    # reporting it twice suggests two problems with two fixes.
     for index, card in enumerate(cards):
         for other in cards[index + 1:]:
+            if card.id == other.id:
+                continue
             score = jaccard(card.tokens, other.tokens)
             if score >= collision_threshold:
                 findings.append(
@@ -280,21 +345,47 @@ class TriggerScore:
     exact_matches: int
 
     @property
-    def precision(self) -> float:
-        """Of the skills that fired, how many should have."""
+    def precision(self) -> Optional[float]:
+        """Of the skills that fired, how many should have.
+
+        ``None`` when nothing fired at all. The previous value was
+        ``1.0``, which reads as perfect precision and is how a selector
+        that never triggers passes a precision floor: it is never wrong
+        because it never answers. Undefined is the truthful report, and
+        a gate has to decide what to do with it rather than be handed a
+        number that flatters the worst possible selector.
+        """
         denominator = self.true_positives + self.false_positives
-        return self.true_positives / denominator if denominator else 1.0
+        return self.true_positives / denominator if denominator else None
 
     @property
-    def recall(self) -> float:
-        """Of the skills that should have fired, how many did."""
+    def recall(self) -> Optional[float]:
+        """Of the skills that should have fired, how many did.
+
+        ``None`` when the suite expected nothing anywhere — a pure
+        negative suite measures over-triggering and says nothing about
+        recall.
+        """
         denominator = self.true_positives + self.false_negatives
-        return self.true_positives / denominator if denominator else 1.0
+        return self.true_positives / denominator if denominator else None
 
     @property
-    def f1(self) -> float:
-        total = self.precision + self.recall
-        return 2 * self.precision * self.recall / total if total else 0.0
+    def f1(self) -> Optional[float]:
+        """Harmonic mean of precision and recall, or ``None``.
+
+        Undefined whenever either component is, rather than substituting
+        a value for the missing one.
+        """
+        precision, recall = self.precision, self.recall
+        if precision is None or recall is None:
+            return None
+        total = precision + recall
+        return 2 * precision * recall / total if total else 0.0
+
+    @property
+    def fired_nothing(self) -> bool:
+        """Whether the selector produced no selections at all."""
+        return self.true_positives + self.false_positives == 0
 
     @property
     def exact_match_rate(self) -> float:
@@ -306,17 +397,165 @@ class TriggerScore:
         return self.exact_matches / self.cases if self.cases else 0.0
 
     def as_dict(self) -> dict:
+        def maybe(value: Optional[float]) -> Optional[float]:
+            return None if value is None else round(value, 4)
+
         return {
             "cases": self.cases,
             "true_positives": self.true_positives,
             "false_positives": self.false_positives,
             "false_negatives": self.false_negatives,
-            "precision": round(self.precision, 4),
-            "recall": round(self.recall, 4),
-            "f1": round(self.f1, 4),
+            "precision": maybe(self.precision),
+            "recall": maybe(self.recall),
+            "f1": maybe(self.f1),
+            "fired_nothing": self.fired_nothing,
             "exact_matches": self.exact_matches,
+            # The primary floor: unlike precision it has no undefined
+            # branch, and a query that loads the right skill plus a wrong
+            # one is not a success by any reading.
             "exact_match_rate": round(self.exact_match_rate, 4),
         }
+
+
+def catalog_digest(cards: Sequence[SkillCard]) -> str:
+    """Identity of the catalog a selection was recorded against.
+
+    Covers each card's id, path, name, and description — everything the
+    selector could see. Rewriting a description is exactly the change
+    these suites exist to measure, so recordings made before it must not
+    replay as if they were made after.
+    """
+    payload = [
+        {
+            "id": card.id,
+            "path": card.path or "",
+            "name": card.name,
+            "description": card.description,
+        }
+        for card in sorted(cards, key=lambda item: (item.id, item.path or ""))
+    ]
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def load_selections(
+    payload: Any,
+    cases: Sequence[TriggerCase],
+    cards: Sequence[SkillCard] = (),
+) -> Dict[str, List[str]]:
+    """Read a selection transcript and check it describes *this* suite.
+
+    A bare ``{case_id: [skill_id]}`` mapping records an outcome with no
+    statement of what produced it. The same file replays identically
+    after the catalog is rewritten, after the selector changes model, and
+    after the queries are relabelled — so the number it yields is not
+    evidence about anything in particular.
+
+    The versioned form binds the catalog, the suite, and the selector.
+    The bare form is still accepted, because a mapping typed by hand is
+    how anyone starts, but it is reported as unbound.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("selections must be an object")
+
+    if "selections" not in payload:
+        # Bare mapping: every value must still be a list of ids.
+        return _validated_selections(payload, cases, cards, bound=False)
+
+    version = payload.get("version", 1)
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise ValueError("selection transcript 'version' must be a positive integer")
+    selector = payload.get("selector")
+    if selector is not None and not isinstance(selector, dict):
+        raise ValueError("selection transcript 'selector' must be an object")
+
+    declared_catalog = payload.get("catalog_sha256")
+    if declared_catalog is not None and cards:
+        actual = catalog_digest(cards)
+        if declared_catalog != actual:
+            raise ValueError(
+                "these selections were recorded against a different catalog "
+                "(a description, id, name, or path changed); re-record them, "
+                "because a description rewrite is precisely what this suite "
+                "measures"
+            )
+    declared_suite = payload.get("suite_sha256")
+    if declared_suite is not None:
+        actual_suite = trigger_suite_digest(cases)
+        if declared_suite != actual_suite:
+            raise ValueError(
+                "these selections were recorded against a different query "
+                "suite (a query, expectation, or its order changed); "
+                "re-record them"
+            )
+    return _validated_selections(payload["selections"], cases, cards, bound=True)
+
+
+def trigger_suite_digest(cases: Sequence[TriggerCase]) -> str:
+    """Identity of a labelled query suite, including order."""
+    payload = [
+        {"id": case.id, "query": case.query, "expect": sorted(case.expect)}
+        for case in cases
+    ]
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _validated_selections(
+    raw: Any,
+    cases: Sequence[TriggerCase],
+    cards: Sequence[SkillCard],
+    bound: bool,
+) -> Dict[str, List[str]]:
+    if not isinstance(raw, dict):
+        raise ValueError("selections must map case id to a list of skill ids")
+    known_ids = {card.id for card in cards}
+    case_ids = {case.id for case in cases}
+    selections: Dict[str, List[str]] = {}
+    for case_id, fired in raw.items():
+        if not isinstance(case_id, str) or not case_id:
+            raise ValueError("selection keys must be non-empty case ids")
+        if not isinstance(fired, list) or not all(
+            isinstance(item, str) and item for item in fired
+        ):
+            raise ValueError(
+                f"selection for case {case_id!r} must be an array of skill ids"
+            )
+        if len(set(fired)) != len(fired):
+            raise ValueError(
+                f"selection for case {case_id!r} lists the same skill twice"
+            )
+        selections[case_id] = list(fired)
+
+    # An extra selection is a query that is not in the suite, which means
+    # the recording and the suite disagree about what was asked.
+    extra = sorted(set(selections) - case_ids)
+    if extra:
+        raise ValueError(
+            f"selections cover case(s) {extra} that the suite does not "
+            "declare; the recording and the suite describe different runs"
+        )
+    if known_ids:
+        unknown = sorted(
+            {skill for fired in selections.values() for skill in fired} - known_ids
+        )
+        if unknown:
+            raise ValueError(
+                f"selections name skill(s) {unknown} that are not in the "
+                "active catalog; the recording predates a rename, or the "
+                "catalog scope is wrong"
+            )
+        unknown_expected = sorted(
+            {skill for case in cases for skill in case.expect} - known_ids
+        )
+        if unknown_expected:
+            raise ValueError(
+                f"the suite expects skill(s) {unknown_expected} that are not "
+                "in the active catalog; they can never fire"
+            )
+    return selections
 
 
 def score_selections(
@@ -372,16 +611,22 @@ def score_selections(
 
 def case_outcomes(
     cases: Sequence[TriggerCase], selections: Dict[str, Sequence[str]]
-) -> List[bool]:
-    """Per-query exact-match outcomes, for the paired statistics.
+) -> List[List[bool]]:
+    """Per-query exact-match outcomes, shaped for the paired statistics.
 
-    One boolean per query is what makes a triggering A/B comparison feed
-    the same task-level machinery as every other behavioral comparison:
-    the query is the unit, and :func:`aiharness.stats.summarize_paired`
-    treats it exactly as it treats a task.
+    One query is one unit, with one recorded outcome, so the result is a
+    list of single-sample lists — the shape
+    :func:`aiharness.stats.summarize_paired` documents, where the outer
+    sequence is units and the inner one is that unit's samples.
+
+    It used to return a bare list of booleans while the docstring
+    promised the statistics consumed it directly; they raised
+    ``TypeError`` instead, and every caller quietly re-wrapped each
+    value. Returning the documented shape is the fix, because the
+    re-wrapping was invisible in the call site and easy to get wrong.
     """
     _score, details = score_selections(cases, selections)
-    return [detail["correct"] for detail in details]
+    return [[bool(detail["correct"])] for detail in details]
 
 
 def confusion_pairs(details: Sequence[dict]) -> List[Tuple[str, str, int]]:
@@ -417,20 +662,25 @@ def reference_usage(
     — it is dead weight that still costs review attention and still
     drifts out of date.
 
-    Matching is by path substring against the arguments of read-like
-    tool calls, so an absolute path recorded by a runner still matches
-    the repository-relative path in the graph.
+    Matching compares normalized path components, so an absolute path
+    recorded by a runner still matches the repository-relative path in
+    the graph while ``rollback.md.bak`` does not count as a read of
+    ``rollback.md``.
     """
+    from aiharness.pathmatch import path_matches
+
     lowered = {tool.lower() for tool in read_tools}
     opened: Set[str] = set()
     for episode in episodes:
         for call in getattr(episode, "tool_calls", []):
             if call.name.lower() not in lowered:
                 continue
-            rendered = " ".join(str(value) for value in call.arguments.values())
-            for reference in references:
-                if reference in rendered:
-                    opened.add(reference)
+            for value in call.arguments.values():
+                if not isinstance(value, str):
+                    continue
+                for reference in references:
+                    if path_matches(value, reference):
+                        opened.add(reference)
     unused = [reference for reference in references if reference not in opened]
     return {
         "references": len(references),
@@ -438,6 +688,89 @@ def reference_usage(
         "never_opened": unused,
         "usage_rate": round(len(opened) / len(references), 4) if references else 1.0,
     }
+
+
+def trigger_gate(
+    findings: Sequence[Finding],
+    score: Optional[TriggerScore] = None,
+    fail_on_severity: str = "error",
+    min_f1: Optional[float] = None,
+    min_exact_match: Optional[float] = None,
+    min_precision: Optional[float] = None,
+    min_recall: Optional[float] = None,
+) -> GateDecision:
+    """The one decision a trigger run produces.
+
+    Previously the command returned success unless ``--min-f1`` was
+    given and missed, so an ``error``-severity catalog finding produced a
+    failing JUnit case and a green exit code at the same time.
+
+    A selector that fires nothing fails any floor it is measured
+    against. Its precision is undefined rather than perfect, and
+    treating undefined as passing is how the worst possible selector
+    clears a precision gate.
+    """
+    severities = ("error", "warning", "info")
+    threshold = severities.index(fail_on_severity) if fail_on_severity in severities else 0
+    blocking = [
+        finding
+        for finding in findings
+        if finding.severity in severities
+        and severities.index(finding.severity) <= threshold
+    ]
+    thresholds = {
+        "fail_on_severity": fail_on_severity,
+        "min_f1": min_f1,
+        "min_exact_match": min_exact_match,
+        "min_precision": min_precision,
+        "min_recall": min_recall,
+    }
+    if blocking:
+        rule_ids = sorted({finding.rule_id for finding in blocking})
+        return GateDecision.failed(
+            "trigger.catalog",
+            f"{len(blocking)} catalog finding(s) at or above "
+            f"{fail_on_severity}: {', '.join(rule_ids)}",
+            **thresholds,
+        )
+
+    floors = (
+        ("f1", min_f1, None if score is None else score.f1),
+        ("exact_match_rate", min_exact_match, None if score is None else score.exact_match_rate),
+        ("precision", min_precision, None if score is None else score.precision),
+        ("recall", min_recall, None if score is None else score.recall),
+    )
+    for name, floor, actual in floors:
+        if floor is None:
+            continue
+        validate_unit_interval(floor, f"min_{name}")
+        if score is None:
+            return GateDecision.failed(
+                "trigger.selection",
+                f"a {name} floor of {floor:.2f} was requested but no "
+                "selections were scored; pass --cases and --selections",
+                **thresholds,
+            )
+        if actual is None:
+            return GateDecision.failed(
+                "trigger.selection",
+                f"{name} is undefined because the selector fired nothing, "
+                f"so a floor of {floor:.2f} cannot be met",
+                **thresholds,
+            )
+        if actual < floor:
+            return GateDecision.failed(
+                "trigger.selection",
+                f"{name} {actual:.2f} is below the floor {floor:.2f}",
+                **thresholds,
+            )
+
+    if score is None:
+        return GateDecision.ok("no catalog findings at or above the gate", **thresholds)
+    return GateDecision.ok(
+        f"selection met every floor (exact match {score.exact_match_rate:.2f})",
+        **thresholds,
+    )
 
 
 def minimum_queries_for(margin: float, alpha: float = 0.05) -> int:

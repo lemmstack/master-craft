@@ -512,6 +512,8 @@ def collect_transcript(
     rubric: str = "Which output better satisfies the task?",
     provenance: Optional[dict] = None,
     seed: int = 0,
+    prices: Optional[Dict[str, Dict[str, float]]] = None,
+    workspace_source: Optional[str] = None,
 ) -> dict:
     """Run both revisions over every task and build a v2 transcript.
 
@@ -543,32 +545,62 @@ def collect_transcript(
     suite_sha = suite_digest(list(tasks), rubric, provenance or {})
 
     schedule = collection_schedule(tasks, samples_per_task, seed=seed)
+    # A task that writes files needs somewhere to write them that is not
+    # the working tree, and its diff is the gradeable outcome. Collection
+    # never used this, so a side-effecting task ran against whatever
+    # directory the collector happened to be in.
+    workspace_stack = (
+        WorkspaceCopy(source=workspace_source) if workspace_source else None
+    )
     episodes_by_key: Dict[Tuple[str, str], List[Episode]] = {
         (variant, task.id): []
         for variant in ("baseline", "candidate")
         for task in tasks
     }
     failures: List[dict] = []
-    for step in schedule:
-        variant, task_id = step["variant"], step["task_id"]
-        task = next(item for item in tasks if item.id == task_id)
-        try:
-            episode = runner.run(instructions_for[variant], task.input)
-        except Exception as exc:
-            # A runner that blows up on one draw must not discard the
-            # draws already collected. Recording the failure as an
-            # errored episode keeps the schedule balanced and leaves the
-            # evidence for every other task intact; raising here threw
-            # away everything already paid for.
-            episode = Episode(
-                steps=(),
-                final_output=f"{type(exc).__name__}: {exc}",
-                terminal="error",
-            )
-            failures.append(
-                {"variant": variant, "task_id": task_id, "error": str(exc)}
-            )
-        episodes_by_key[(variant, task_id)].append(episode)
+    workspace_diffs: List[dict] = []
+    if workspace_stack is not None:
+        workspace_stack.__enter__()
+    try:
+        for step in schedule:
+            variant, task_id = step["variant"], step["task_id"]
+            task = next(item for item in tasks if item.id == task_id)
+            try:
+                episode = runner.run(instructions_for[variant], task.input)
+                episode = _with_estimated_cost(episode, environment.model, prices)
+            except Exception as exc:
+                # A runner that blows up on one draw must not discard the
+                # draws already collected. Recording the failure as an
+                # errored episode keeps the schedule balanced and leaves the
+                # evidence for every other task intact; raising here threw
+                # away everything already paid for.
+                episode = Episode(
+                    steps=(),
+                    final_output=f"{type(exc).__name__}: {exc}",
+                    terminal="error",
+                )
+                failures.append(
+                    {"variant": variant, "task_id": task_id, "error": str(exc)}
+                )
+            if workspace_stack is not None:
+                changes = workspace_stack.diff()
+                if any(changes.values()):
+                    workspace_diffs.append(
+                        {"variant": variant, "task_id": task_id, **changes}
+                    )
+                    episode = Episode(
+                        steps=episode.steps,
+                        final_output=episode.final_output,
+                        terminal=episode.terminal,
+                        usage=episode.usage,
+                        files_written=tuple(
+                            sorted(set(changes["created"]) | set(changes["modified"]))
+                        ),
+                    )
+            episodes_by_key[(variant, task_id)].append(episode)
+    finally:
+        if workspace_stack is not None:
+            workspace_stack.__exit__(None, None, None)
 
     records: List[dict] = []
     for variant in ("baseline", "candidate"):
@@ -595,12 +627,49 @@ def collect_transcript(
             "samples_per_task": samples_per_task,
             "order": schedule,
             "counterbalanced": True,
+            "cost_estimated_from_tokens": prices is not None
+            or DEFAULT_PRICES is not None,
+            "price_table": sorted((prices or DEFAULT_PRICES).keys()),
+            "workspace_source": workspace_source,
         },
         "records": records,
     }
     if failures:
         payload["collection"]["failures"] = failures
+    if workspace_diffs:
+        payload["collection"]["workspace_changes"] = workspace_diffs
     return payload
+
+
+def _with_estimated_cost(
+    episode: Episode,
+    model: str,
+    prices: Optional[Dict[str, Dict[str, float]]] = None,
+) -> Episode:
+    """Fill in cost from tokens when the runner reported only tokens.
+
+    Marked as an estimate in the transcript rather than passed off as a
+    measurement: it is arithmetic over a price table that goes stale, and
+    a reader deciding whether a change is affordable needs to know which
+    one they are looking at.
+    """
+    if episode.usage.cost_measured or not episode.usage.tokens_measured:
+        return episode
+    estimated = estimate_cost(episode.usage, model=model, prices=prices)
+    if estimated is None:  # pragma: no cover - guarded by tokens_measured
+        return episode
+    return Episode(
+        steps=episode.steps,
+        final_output=episode.final_output,
+        terminal=episode.terminal,
+        usage=Usage(
+            input_tokens=episode.usage.input_tokens,
+            output_tokens=episode.usage.output_tokens,
+            latency_ms=episode.usage.latency_ms,
+            cost_usd=estimated,
+        ),
+        files_written=episode.files_written,
+    )
 
 
 def collection_schedule(
@@ -647,6 +716,27 @@ _SECRET_NAME_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+#: Field names that contain a secret-ish substring but are part of the
+#: trace schema itself. ``input_tokens`` contains "token", and redacting
+#: it replaces an integer with a string — which then fails validation on
+#: read, so the transcript that collection just wrote cannot be replayed.
+#: A security check that corrupts the data it protects gets turned off.
+_NEVER_REDACT = frozenset(
+    {
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "max_tokens",
+        "max_total_tokens",
+        "prompt_tokens",
+        "completion_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "tokens",
+        "token_count",
+    }
+)
+
 #: Value shapes that are credentials regardless of what they are called.
 _SECRET_VALUE_PATTERNS = (
     re.compile(r"\b(sk|pk|rk)-[A-Za-z0-9_\-]{16,}\b"),
@@ -660,7 +750,13 @@ REDACTED = "[redacted]"
 
 
 def looks_like_secret(name: str) -> bool:
-    """Whether a field or variable name advertises a credential."""
+    """Whether a field or variable name advertises a credential.
+
+    Schema fields that merely *contain* a secret-ish substring are
+    excluded by name, because redacting them corrupts the transcript.
+    """
+    if name.lower() in _NEVER_REDACT:
+        return False
     return bool(_SECRET_NAME_PATTERN.search(name))
 
 

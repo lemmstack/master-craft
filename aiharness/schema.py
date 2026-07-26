@@ -19,8 +19,23 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-SCHEMA_VERSION = "1.0.0"
-SCHEMA_ID = "https://aiharness.dev/schema/v1"
+#: Major bump: fields were renamed and changed meaning, which the
+#: compatibility rule below says a minor may not do.
+#:
+#: - ``statistics.discordant_pairs`` became ``discordant_tasks`` when the
+#:   unit of analysis was corrected from sample pairs to tasks;
+#: - ``statistics`` gained ``primary_estimand`` and ``estimands``, and its
+#:   top-level ``p_value``/``significant``/``direction`` now all describe
+#:   the primary estimand rather than a mixture of two;
+#: - check results carry ``status`` (pass/fail/skipped), and ``passed``
+#:   is now false for a skipped required check that previously read true;
+#: - ``usage`` fields are omitted when unmeasured instead of being
+#:   serialized as ``0``.
+#:
+#: A v1 consumer reading a v2 payload would misread every one of these,
+#: so the version says so rather than letting it find out.
+SCHEMA_VERSION = "2.0.0"
+SCHEMA_ID = "https://aiharness.dev/schema/v2"
 
 #: Document kinds a consumer can dispatch on.
 KINDS = (
@@ -53,10 +68,22 @@ def envelope(kind: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     return document
 
 
-def check_compatible(document: Dict[str, Any], expected_major: int = 1) -> bool:
+#: Major component of the version this build emits.
+CURRENT_MAJOR = int(SCHEMA_VERSION.split(".", 1)[0])
+
+
+def check_compatible(
+    document: Dict[str, Any], expected_major: int = CURRENT_MAJOR
+) -> bool:
     """True when ``document`` is readable by a consumer written against
     ``expected_major``. Provided so orchestrators do not hand-roll
-    version parsing."""
+    version parsing.
+
+    The default tracks the version this build emits. A consumer pinned to
+    an older contract passes its own major explicitly, which is the point
+    of the parameter — the default exists for the common case of reading
+    your own output back.
+    """
     version = document.get("schema_version")
     if not isinstance(version, str):
         return False

@@ -202,7 +202,10 @@ class TestSchemaEnvelope:
 
     def test_compatibility_check(self):
         assert check_compatible(envelope("ci", {})) is True
-        assert check_compatible({"schema_version": "2.0.0"}) is False
+        # A consumer pinned to the previous contract must reject this
+        # one: fields were renamed and changed meaning across the bump.
+        assert check_compatible(envelope("ci", {}), expected_major=1) is False
+        assert check_compatible({"schema_version": "1.0.0"}) is False
         assert check_compatible({}) is False
 
 

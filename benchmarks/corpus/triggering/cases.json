@@ -1,83 +1,85 @@
 {
-  "description": "Deployment skill selection, including queries that must trigger nothing.",
   "cases": [
     {
+      "expect": [
+        "deploy-staging"
+      ],
       "id": "stage-1",
-      "query": "Push my branch to staging so QA can look at it",
-      "expect": [
-        "deploy-staging"
-      ]
+      "query": "Push my branch to staging so QA can look at it"
     },
     {
+      "expect": [
+        "deploy-staging"
+      ],
       "id": "stage-2",
-      "query": "Get this onto the preview environment",
-      "expect": [
-        "deploy-staging"
-      ]
+      "query": "Get this onto the preview environment"
     },
     {
+      "expect": [
+        "deploy-production"
+      ],
       "id": "prod-1",
-      "query": "Ship the release to production",
-      "expect": [
-        "deploy-production"
-      ]
+      "query": "Ship the release to production"
     },
     {
+      "expect": [
+        "deploy-production"
+      ],
       "id": "prod-2",
-      "query": "Promote the verified build live",
-      "expect": [
-        "deploy-production"
-      ]
+      "query": "Promote the verified build live"
     },
     {
+      "expect": [
+        "rollback"
+      ],
       "id": "roll-1",
-      "query": "The live release is broken, put back the last good build",
-      "expect": [
-        "rollback"
-      ]
+      "query": "The live release is broken, put back the last good build"
     },
     {
+      "expect": [
+        "rollback"
+      ],
       "id": "roll-2",
-      "query": "Undo yesterday's production deploy",
-      "expect": [
-        "rollback"
-      ]
+      "query": "Undo yesterday's production deploy"
     },
     {
-      "id": "migrate-1",
-      "query": "Apply the pending schema migrations to the reporting database",
       "expect": [
         "db-migrate"
-      ]
+      ],
+      "id": "migrate-1",
+      "query": "Apply the pending schema migrations to the reporting database"
     },
     {
-      "id": "logs-1",
-      "query": "Find every 503 in the checkout service over the last hour",
       "expect": [
         "log-search"
-      ]
+      ],
+      "id": "logs-1",
+      "query": "Find every 503 in the checkout service over the last hour"
     },
     {
-      "id": "cost-1",
-      "query": "Break down last month's cloud spend by team",
       "expect": [
         "cost-report"
-      ]
+      ],
+      "id": "cost-1",
+      "query": "Break down last month's cloud spend by team"
     },
     {
+      "expect": [],
       "id": "none-1",
-      "query": "What is the capital of France?",
-      "expect": []
+      "query": "What is the capital of France?"
     },
     {
+      "expect": [],
       "id": "none-2",
-      "query": "Reformat this JSON blob",
-      "expect": []
+      "query": "Reformat this JSON blob"
     },
     {
+      "expect": [],
       "id": "none-3",
-      "query": "Explain what a merge base is in git",
-      "expect": []
+      "query": "Explain what a merge base is in git"
     }
-  ]
+  ],
+  "description": "Deployment skill selection, including queries that must trigger nothing.",
+  "suite_sha256": "2a415a5067e49450d523ff38884ee8730297d5780bee0047e4d08fe6f5b1e136",
+  "version": 1
 }

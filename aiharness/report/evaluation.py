@@ -38,6 +38,11 @@ def _direction_from_decision(result: Dict) -> str:
     return _DIRECTION_BY_DECISION.get(result.get("decision", ""), "unknown")
 
 
+def _metric(value) -> str:
+    """Render a metric that may be undefined rather than zero."""
+    return "undefined" if value is None else str(value)
+
+
 def behavioral_gate(result: Dict) -> GateDecision:
     """The one decision every surface renders for a behavioral run.
 
@@ -233,21 +238,46 @@ def reports_from_triggering(payload: Dict) -> List[ResourceReport]:
         )
 
     score = payload.get("score")
+    gate = payload.get("gate")
     if score:
+        # The suite row used to be hardcoded to passed=True, so a scored
+        # run that missed every floor still published a green suite row
+        # beside its red query rows. It renders the run's decision now.
+        passed = True if gate is None else bool(gate.get("passed", True))
+        gate_name = None if gate is None else gate.get("gate")
+        f1 = score.get("f1")
+        messages = [
+            f"precision {_metric(score.get('precision'))}, "
+            f"recall {_metric(score.get('recall'))}, "
+            f"F1 {_metric(f1)}, exact match {score['exact_match_rate']} "
+            f"over {score['cases']} query(ies)"
+        ]
+        if score.get("fired_nothing"):
+            messages.append(
+                "the selector fired nothing: precision is undefined rather "
+                "than perfect, and no precision floor can be met"
+            )
+        if gate is not None:
+            messages.append(f"gate: {gate['status']} — {gate['reason']}")
         reports.append(
             ResourceReport(
                 path="triggering/suite",
                 status="triggering",
-                passed=True,
-                scored=True,
-                score=round(score["f1"] * 100, 2),
-                messages=[
-                    f"precision {score['precision']}, recall {score['recall']}, "
-                    f"F1 {score['f1']}, exact match {score['exact_match_rate']} "
-                    f"over {score['cases']} query(ies)"
-                ],
+                passed=passed,
+                gate=gate_name,
+                scored=f1 is not None,
+                score=None if f1 is None else round(f1 * 100, 2),
+                messages=messages,
             )
         )
+
+    # Whether an individual wrong query is a *failure* depends on the
+    # suite's own gate. The floors are what the run was asked to meet;
+    # a suite that met them with one query wrong has passed, and marking
+    # that query red would leave JUnit failing beside a zero exit code.
+    # When the gate did fail, the wrong queries are exactly what a
+    # reviewer needs pointed at, so they become failures.
+    queries_gate = bool(gate is not None and not gate.get("passed", True))
 
     for case in payload.get("cases", []):
         correct = case["correct"]
@@ -284,18 +314,25 @@ def reports_from_triggering(payload: Dict) -> List[ResourceReport]:
                     ),
                 )
             )
+        failing = bool(not correct and queries_gate)
+        messages = [
+            f"query: {case['query']}",
+            f"expected {case['expected']}, selected {case['selected']}",
+        ]
+        if not correct and not queries_gate:
+            messages.append(
+                "advisory: the suite met its floors, so this query does not "
+                "fail the run"
+            )
         reports.append(
             ResourceReport(
                 path=path,
                 status="triggering",
-                passed=correct,
-                gate="trigger.selection" if not correct else None,
+                passed=not failing,
+                gate="trigger.selection" if failing else None,
                 scored=False,
                 items=items,
-                messages=[
-                    f"query: {case['query']}",
-                    f"expected {case['expected']}, selected {case['selected']}",
-                ],
+                messages=messages,
             )
         )
     return reports

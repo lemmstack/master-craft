@@ -33,6 +33,7 @@ from aiharness.graders import episode_pass_rate, validate_assertions
 from aiharness.judge import CachedJudge
 from aiharness.stats import (
     DEFAULT_ALPHA,
+    ESTIMAND_TASK_DIRECTION,
     summarize_paired,
     summarize_paired_graded,
 )
@@ -484,6 +485,7 @@ def run_behavioral_eval(
     artifacts_path: Optional[str] = None,
     alpha: float = DEFAULT_ALPHA,
     decision_rule: str = "auto",
+    primary_estimand: str = ESTIMAND_TASK_DIRECTION,
 ) -> dict:
     """Evaluate a change behaviorally over a fixed task set.
 
@@ -616,7 +618,10 @@ def run_behavioral_eval(
         verdict = "tie"
 
     statistics = summarize_paired(
-        baseline_outcomes, candidate_outcomes, alpha=alpha
+        baseline_outcomes,
+        candidate_outcomes,
+        alpha=alpha,
+        primary_estimand=primary_estimand,
     )
     graded_statistics = summarize_paired_graded(
         baseline_scores, candidate_scores, alpha=alpha

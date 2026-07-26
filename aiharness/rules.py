@@ -30,7 +30,11 @@ from __future__ import annotations
 
 from typing import Dict, List
 
-CATALOG_VERSION = "1.0.0"
+# Bumped for the rules added alongside agent, trace, and triggering
+# evaluation. Suppressions and policies are written against these ids, so
+# a consumer needs a version to compare against rather than discovering a
+# new namespace by having a suppression stop matching.
+CATALOG_VERSION = "1.1.0"
 
 #: Rule-id namespaces, each owned by one analysis layer.
 NAMESPACES: Dict[str, dict] = {
@@ -196,6 +200,7 @@ _FINDING_RULES: Dict[str, tuple] = {
     "trigger.description.too-short": ("repository", "warning", "description is too short to carry selection signal"),
     "trigger.description.no-distinguishing-terms": ("repository", "warning", "description contains only common words"),
     "trigger.description.collision": ("repository", "warning", "two descriptions overlap enough to compete for the same queries"),
+    "trigger.catalog.duplicate-id": ("repository", "error", "two selectable resources share one id, so a recorded selection is ambiguous"),
     "trigger.selection.missed": ("behavioral", "warning", "a skill that should have fired did not"),
     "trigger.selection.spurious": ("behavioral", "warning", "a skill fired on a query it should not match"),
     # -- Behavioral replay --------------------------------------------
