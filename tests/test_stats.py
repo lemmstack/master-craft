@@ -13,6 +13,7 @@ import pytest
 from aiharness.stats import (
     mcnemar_exact,
     minimum_discordant_pairs,
+    task_level_outcomes,
     paired_bootstrap_ci,
     summarize_paired,
     wilson_interval,
@@ -94,15 +95,49 @@ class TestBootstrap:
         assert paired_bootstrap_ci([]) == (0.0, 0.0)
 
 
+class TestTaskLevelOutcomes:
+    def test_samples_collapse_to_one_rate_per_task(self):
+        rates = task_level_outcomes(
+            [[True, False, False, False], [False, False]],
+            [[True, True, True, False], [True, True]],
+        )
+        assert rates == [(0.25, 0.75), (0.0, 1.0)]
+
+    def test_uneven_sample_counts_pair_on_the_shorter_side(self):
+        rates = task_level_outcomes([[True, True, True]], [[False]])
+        assert rates == [(1.0, 0.0)]
+
+    def test_tasks_without_paired_samples_are_dropped(self):
+        assert task_level_outcomes([[]], [[]]) == []
+
+    def test_mismatched_task_counts_are_rejected(self):
+        with pytest.raises(ValueError):
+            task_level_outcomes([[True]], [[True], [True]])
+
+
 class TestSummarizePaired:
-    def test_clear_improvement_over_many_samples_is_significant(self):
-        baseline = [[False] * 6 for _ in range(4)]
-        candidate = [[True] * 6 for _ in range(4)]
+    def test_clear_improvement_over_enough_tasks_is_significant(self):
+        """Six discordant tasks is the smallest suite that can reach
+        alpha=0.05, because the exact two-sided floor is 2 * 0.5**n."""
+        baseline = [[False] * 6 for _ in range(6)]
+        candidate = [[True] * 6 for _ in range(6)]
         stats = summarize_paired(baseline, candidate)
         assert stats.effect == pytest.approx(1.0)
         assert stats.significant is True
         assert stats.sufficient_evidence is True
         assert stats.p_value < 0.05
+
+    def test_four_tasks_cannot_reach_significance_however_many_samples(self):
+        """Regression guard for the unit-of-analysis bug: 4 tasks with 50
+        consistent samples each is still only 4 discordant tasks, and the
+        exact floor for 4 is 2 * 0.5**4 = 0.125."""
+        baseline = [[False] * 50 for _ in range(4)]
+        candidate = [[True] * 50 for _ in range(4)]
+        stats = summarize_paired(baseline, candidate)
+        assert stats.effect == pytest.approx(1.0)
+        assert stats.p_value == pytest.approx(0.125)
+        assert stats.significant is False
+        assert stats.sufficient_evidence is False
 
     def test_single_sample_per_task_is_reported_as_such(self):
         """The honest answer to a two-draw comparison is that it supports
@@ -113,9 +148,32 @@ class TestSummarizePaired:
         assert "supports no inference" in stats.note
 
     def test_small_suite_is_told_how_much_more_it_needs(self):
-        stats = summarize_paired([[False, False]], [[True, True]])
+        stats = summarize_paired(
+            [[False, False], [False, False]], [[True, True], [True, True]]
+        )
         assert stats.sufficient_evidence is False
         assert "are needed" in stats.note
+        assert "task(s)" in stats.note
+
+    def test_single_task_is_flagged_as_carrying_no_interval(self):
+        """A one-task suite must not present a zero-width bootstrap range
+        as if it were a tight confidence interval."""
+        stats = summarize_paired([[False] * 20], [[True] * 20])
+        assert stats.tasks == 1
+        assert stats.effect_ci_informative is False
+        assert stats.significant is False
+        assert stats.sufficient_evidence is False
+        assert "supports no inference about tasks in general" in stats.note
+        assert stats.interval_method == "wilson_score_within_single_task"
+
+    def test_pass_rates_weight_every_task_equally(self):
+        """A task with more recorded samples must not count for more."""
+        baseline = [[False] * 20, [False] * 2]
+        candidate = [[False] * 20, [True] * 2]
+        stats = summarize_paired(baseline, candidate)
+        # One of two tasks went 0 -> 1, so the mean per-task effect is 0.5
+        # regardless of the 10x sample imbalance between them.
+        assert stats.effect == pytest.approx(0.5)
 
     def test_noise_is_not_reported_as_a_difference(self):
         baseline = [[True, False, True, False] for _ in range(3)]
@@ -133,7 +191,7 @@ class TestSummarizePaired:
 
     def test_regression_is_detected_with_a_negative_effect(self):
         stats = summarize_paired(
-            [[True] * 6 for _ in range(4)], [[False] * 6 for _ in range(4)]
+            [[True] * 6 for _ in range(6)], [[False] * 6 for _ in range(6)]
         )
         assert stats.effect < 0
         assert stats.significant is True
@@ -144,9 +202,15 @@ class TestSummarizePaired:
 
     def test_payload_is_json_safe_and_names_its_methods(self):
         payload = summarize_paired([[True] * 4], [[False] * 4]).as_dict()
-        assert payload["test"] == "mcnemar_exact_paired"
+        assert payload["test"] == "mcnemar_exact_paired_over_tasks"
+        assert payload["unit_of_analysis"] == "task"
         assert "wilson" in payload["interval_method"]
         assert isinstance(payload["effect_ci"], list)
+        assert payload["effect_ci_informative"] is False
+        assert set(payload["discordant_tasks"]) == {
+            "baseline_only",
+            "candidate_only",
+        }
 
 
 class TestBehavioralIntegration:

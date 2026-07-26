@@ -192,22 +192,45 @@ Default `auto` behavior:
 | 2 or more | `significance`; requires paired evidence beyond sampling noise |
 
 `--require-significance` always selects the significance rule. At least six
-discordant pairs are needed before any two-sided exact McNemar result can reach
-`alpha=0.05`, even when all disagreements favor one side.
+discordant **tasks** are needed before any two-sided exact McNemar result can
+reach `alpha=0.05`, even when every disagreement favors one side.
 
 The command returns `1` only when the final direction is `degraded`. A tie,
 neutral result, or statistically inconclusive result returns `0`.
+
+## Unit of analysis
+
+The task is the unit every statistic here generalizes over. Repeated samples of
+one task are correlated draws on the same problem, not independent trials, so
+each task is aggregated to a single pass rate *before* the paired test runs.
+
+This matters because the alternative silently inflates evidence. A three-task
+suite with five consistent samples each has fifteen sample-level discordant
+pairs, which an uncorrected exact test scores at `p=6e-5` — while the strongest
+claim three tasks can support is `2 * 0.5**3 = 0.25`.
+
+| Adding | Sharpens | Moves significance threshold |
+|---|---|:---:|
+| More samples per task | That task's own pass-rate estimate | No |
+| More tasks | The estimate of performance on tasks like these | Yes |
+
+Two guards follow from this:
+
+- a suite with fewer than two tasks reports `effect_ci_informative: false`, and
+  its effect interval is a point estimate rather than a confidence interval;
+- `sufficient_evidence` requires both enough discordant tasks to reach `alpha`
+  and at least two tasks.
 
 ## Statistical evidence
 
 | Statistic | Purpose |
 |---|---|
-| Baseline/candidate pass rate | Fraction of fully passing paired samples |
+| Baseline/candidate pass rate | Mean of per-task pass rates, weighting every task equally |
 | Effect | Candidate pass rate minus baseline pass rate |
-| Wilson intervals | Pass-rate uncertainty that behaves correctly near 0 and 1 |
-| Exact McNemar test | Uses only discordant paired outcomes |
+| Exact McNemar test | Uses only discordant tasks |
 | Percentile bootstrap interval | Resamples tasks to estimate the mean paired effect interval |
-| Minimum discordant pairs | Explains whether significance was mathematically reachable |
+| Wilson interval | Within-task sampling uncertainty; used only for a single-task suite |
+| Minimum discordant tasks | Explains whether significance was mathematically reachable |
 
 The bootstrap uses 2,000 iterations and a seed derived from the data, so
 identical inputs produce byte-identical results across runs and hash seeds.

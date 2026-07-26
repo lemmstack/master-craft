@@ -16,6 +16,17 @@ difference is signal:
   difference, resampling *tasks* rather than individual samples because
   the task is the unit a claim generalizes over.
 
+**Unit of analysis.** Repeated samples of one task are correlated draws
+on the same problem, not independent trials. Feeding sample-level
+discordant counts to a paired test treats those pseudo-replicates as
+independent and inflates significance — on a 3-task suite with 5
+consistent samples each it reports p=6e-5 where the task-level ceiling
+is 2*0.5**3 = 0.25. Every test here therefore aggregates each task to a
+single outcome *first* (:func:`task_level_outcomes`) and tests over
+tasks. Sample counts still matter: they sharpen each task's own estimate
+and decide ties, and they are reported, but they never enter the
+degrees of freedom of the test.
+
 Everything is pure Python: no numerical dependency to pin, and the
 bootstrap is seeded from the data itself so a rerun on another machine
 produces the same interval. A statistic that changes between runs cannot
@@ -102,6 +113,32 @@ def _seed_from(values: Sequence[float]) -> int:
     return int(digest[:16], 16)
 
 
+def _bootstrap_mean_ci(
+    values: Sequence[float],
+    alpha: float = DEFAULT_ALPHA,
+    iterations: int = DEFAULT_BOOTSTRAP_ITERATIONS,
+) -> Tuple[float, float]:
+    """Percentile bootstrap interval for the mean of per-task values."""
+    values = list(values)
+    if not values:
+        return (0.0, 0.0)
+    if len(values) == 1:
+        # One task supports no resampling. The point estimate is returned,
+        # but callers must not read this as a tight interval: it is a
+        # zero-width placeholder, and ``effect_ci_informative`` says so.
+        return (values[0], values[0])
+    rng = random.Random(_seed_from(values))
+    n = len(values)
+    means: List[float] = []
+    for _ in range(max(1, iterations)):
+        resample = [values[rng.randrange(n)] for _ in range(n)]
+        means.append(sum(resample) / n)
+    means.sort()
+    lower_index = int((alpha / 2) * len(means))
+    upper_index = min(len(means) - 1, int((1 - alpha / 2) * len(means)))
+    return (means[lower_index], means[upper_index])
+
+
 def paired_bootstrap_ci(
     differences: Sequence[float],
     alpha: float = DEFAULT_ALPHA,
@@ -114,23 +151,34 @@ def paired_bootstrap_ci(
     performance on tasks like these, instead of a statement about the
     particular tasks in the suite.
     """
-    values = list(differences)
-    if not values:
-        return (0.0, 0.0)
-    if len(values) == 1:
-        # One task supports no resampling; report the point estimate and
-        # let the caller see that the interval carries no information.
-        return (values[0], values[0])
-    rng = random.Random(_seed_from(values))
-    n = len(values)
-    means: List[float] = []
-    for _ in range(max(1, iterations)):
-        resample = [values[rng.randrange(n)] for _ in range(n)]
-        means.append(sum(resample) / n)
-    means.sort()
-    lower_index = int((alpha / 2) * len(means))
-    upper_index = min(len(means) - 1, int((1 - alpha / 2) * len(means)))
-    return (means[lower_index], means[upper_index])
+    return _bootstrap_mean_ci(differences, alpha=alpha, iterations=iterations)
+
+
+def task_level_outcomes(
+    baseline_outcomes: Sequence[Sequence[bool]],
+    candidate_outcomes: Sequence[Sequence[bool]],
+) -> List[Tuple[float, float]]:
+    """Reduce each task's samples to one ``(baseline_rate, candidate_rate)``.
+
+    This is the aggregation that makes the paired test honest. Samples
+    within a task are correlated draws on the same problem; collapsing
+    them to a per-task pass rate before testing means the test's unit of
+    analysis is the task — the same unit the bootstrap resamples and the
+    same unit a claim about "tasks like these" generalizes over.
+    """
+    if len(baseline_outcomes) != len(candidate_outcomes):
+        raise ValueError("paired outcomes must cover the same tasks")
+    rates: List[Tuple[float, float]] = []
+    for baseline_task, candidate_task in zip(
+        baseline_outcomes, candidate_outcomes, strict=True
+    ):
+        paired = min(len(baseline_task), len(candidate_task))
+        if paired == 0:
+            continue
+        base_hits = sum(1 for value in baseline_task[:paired] if value)
+        cand_hits = sum(1 for value in candidate_task[:paired] if value)
+        rates.append((base_hits / paired, cand_hits / paired))
+    return rates
 
 
 @dataclass
@@ -152,6 +200,8 @@ class ComparisonStatistics:
     significant: bool
     sufficient_evidence: bool
     note: str
+    effect_ci_informative: bool = True
+    interval_method: str = "percentile_bootstrap_over_tasks"
 
     def as_dict(self) -> dict:
         return {
@@ -161,9 +211,12 @@ class ComparisonStatistics:
             "candidate_pass_rate": round(self.candidate_rate, 4),
             "effect": round(self.effect, 4),
             "effect_ci": [round(value, 4) for value in self.effect_ci],
+            "effect_ci_informative": self.effect_ci_informative,
             "baseline_pass_rate_ci": [round(v, 4) for v in self.baseline_ci],
             "candidate_pass_rate_ci": [round(v, 4) for v in self.candidate_ci],
-            "discordant_pairs": {
+            # The unit is the task: a task is discordant when the two
+            # revisions reached different pass rates on it.
+            "discordant_tasks": {
                 "baseline_only": self.discordant_baseline,
                 "candidate_only": self.discordant_candidate,
             },
@@ -171,19 +224,23 @@ class ComparisonStatistics:
             "alpha": self.alpha,
             "significant": self.significant,
             "sufficient_evidence": self.sufficient_evidence,
-            "test": "mcnemar_exact_paired",
-            "interval_method": "wilson_score / percentile_bootstrap_over_tasks",
+            "test": "mcnemar_exact_paired_over_tasks",
+            "unit_of_analysis": "task",
+            "interval_method": self.interval_method,
             "note": self.note,
         }
 
 
-def minimum_discordant_pairs(alpha: float = DEFAULT_ALPHA) -> int:
-    """Smallest number of discordant pairs that can reach ``alpha``.
+def minimum_discordant_tasks(alpha: float = DEFAULT_ALPHA) -> int:
+    """Smallest number of discordant *tasks* that can reach ``alpha``.
 
-    With all discordant pairs favouring one side, the exact two-sided
+    With all discordant tasks favouring one side, the exact two-sided
     p-value is ``2 * 0.5**n``. Below this count no result can be
     significant, however lopsided it looks — worth reporting, because
-    "add more samples" is actionable and "inconclusive" alone is not.
+    "add more tasks" is actionable and "inconclusive" alone is not.
+
+    Note the unit: adding samples to an existing task sharpens that
+    task's estimate but never moves this threshold. Only new tasks do.
     """
     n = 1
     while n < 64:
@@ -191,6 +248,11 @@ def minimum_discordant_pairs(alpha: float = DEFAULT_ALPHA) -> int:
             return n
         n += 1
     return n  # pragma: no cover - unreachable for sane alpha
+
+
+#: Retained name for the same threshold. The unit is the task, not the
+#: sample pair — see :func:`minimum_discordant_tasks`.
+minimum_discordant_pairs = minimum_discordant_tasks
 
 
 def summarize_paired(
@@ -201,49 +263,59 @@ def summarize_paired(
     """Summarize paired per-task, per-sample pass/fail outcomes.
 
     Each element of the outer sequence is one task; each inner sequence
-    is that task's samples for one revision, in recording order, so
-    sample *i* of the baseline pairs with sample *i* of the candidate.
+    is that task's samples for one revision, in recording order.
+
+    Samples are aggregated to a per-task pass rate *before* testing, so
+    the paired test runs over tasks. A task is discordant when the two
+    revisions produced different pass rates on it; the exact test then
+    asks how surprising the split of discordant tasks is. Reported pass
+    rates are the mean of per-task rates, which weights every task
+    equally rather than letting a task with more recorded samples count
+    for more.
     """
-    if len(baseline_outcomes) != len(candidate_outcomes):
-        raise ValueError("paired outcomes must cover the same tasks")
-
-    task_differences: List[float] = []
-    baseline_passes = candidate_passes = total = 0
-    baseline_only = candidate_only = 0
+    rates = task_level_outcomes(baseline_outcomes, candidate_outcomes)
     samples_per_variant = 0
-
     for baseline_task, candidate_task in zip(
         baseline_outcomes, candidate_outcomes, strict=True
     ):
-        paired = min(len(baseline_task), len(candidate_task))
-        samples_per_variant = max(samples_per_variant, paired)
-        if paired == 0:
-            continue
-        base_hits = sum(1 for value in baseline_task[:paired] if value)
-        cand_hits = sum(1 for value in candidate_task[:paired] if value)
-        baseline_passes += base_hits
-        candidate_passes += cand_hits
-        total += paired
-        task_differences.append((cand_hits - base_hits) / paired)
-        for base_value, cand_value in zip(
-            baseline_task[:paired], candidate_task[:paired], strict=True
-        ):
-            if base_value and not cand_value:
-                baseline_only += 1
-            elif cand_value and not base_value:
-                candidate_only += 1
+        samples_per_variant = max(
+            samples_per_variant, min(len(baseline_task), len(candidate_task))
+        )
 
-    baseline_rate = baseline_passes / total if total else 0.0
-    candidate_rate = candidate_passes / total if total else 0.0
+    task_count = len(rates)
+    baseline_task_rates = [base for base, _ in rates]
+    candidate_task_rates = [cand for _, cand in rates]
+    task_differences = [cand - base for base, cand in rates]
+
+    baseline_only = sum(1 for base, cand in rates if base > cand)
+    candidate_only = sum(1 for base, cand in rates if cand > base)
+
+    baseline_rate = (
+        sum(baseline_task_rates) / task_count if task_count else 0.0
+    )
+    candidate_rate = (
+        sum(candidate_task_rates) / task_count if task_count else 0.0
+    )
     effect = candidate_rate - baseline_rate
-    p_value = mcnemar_exact(baseline_only, candidate_only)
-    significant = p_value <= alpha and effect != 0
-    needed = minimum_discordant_pairs(alpha)
-    discordant = baseline_only + candidate_only
-    sufficient = discordant >= needed
 
-    if total == 0:
+    p_value = mcnemar_exact(baseline_only, candidate_only)
+    needed = minimum_discordant_tasks(alpha)
+    discordant = baseline_only + candidate_only
+    # Two independent requirements: enough discordant tasks for the test
+    # to be able to reach alpha at all, and more than one task so the
+    # interval is a statement about tasks rather than about this task.
+    sufficient = discordant >= needed and task_count >= 2
+    significant = p_value <= alpha and effect != 0 and sufficient
+    ci_informative = task_count >= 2
+
+    if task_count == 0:
         note = "no paired samples were available"
+    elif task_count == 1:
+        note = (
+            "one task: within-task sampling uncertainty is reported, but a "
+            "single task supports no inference about tasks in general — the "
+            "effect interval is a point estimate, not a confidence interval"
+        )
     elif samples_per_variant < 2:
         note = (
             "one sample per task: the comparison reports what happened on "
@@ -251,23 +323,44 @@ def summarize_paired(
         )
     elif not sufficient:
         note = (
-            f"{discordant} discordant pair(s); at least {needed} are needed "
-            f"before any result can reach alpha={alpha:g}"
+            f"{discordant} discordant task(s); at least {needed} are needed "
+            f"before any result can reach alpha={alpha:g} (more samples on "
+            f"the same tasks cannot substitute for more tasks)"
         )
     elif significant:
         note = "difference is unlikely under the no-effect hypothesis"
     else:
         note = "difference is within what sampling noise would produce"
 
+    if ci_informative:
+        baseline_ci = _bootstrap_mean_ci(baseline_task_rates, alpha=alpha)
+        candidate_ci = _bootstrap_mean_ci(candidate_task_rates, alpha=alpha)
+        interval_method = "percentile_bootstrap_over_tasks"
+    else:
+        # A single task cannot support a between-task interval. Wilson
+        # over that task's own samples is the honest fallback: it
+        # describes this task, and the note says it generalizes no
+        # further.
+        paired_n = samples_per_variant
+        baseline_ci = wilson_interval(
+            round(baseline_rate * paired_n), paired_n, alpha
+        )
+        candidate_ci = wilson_interval(
+            round(candidate_rate * paired_n), paired_n, alpha
+        )
+        interval_method = "wilson_score_within_single_task"
+
     return ComparisonStatistics(
-        tasks=len(task_differences),
+        tasks=task_count,
         samples_per_variant=samples_per_variant,
         baseline_rate=baseline_rate,
         candidate_rate=candidate_rate,
         effect=effect,
         effect_ci=paired_bootstrap_ci(task_differences, alpha=alpha),
-        baseline_ci=wilson_interval(baseline_passes, total, alpha),
-        candidate_ci=wilson_interval(candidate_passes, total, alpha),
+        effect_ci_informative=ci_informative,
+        baseline_ci=baseline_ci,
+        candidate_ci=candidate_ci,
+        interval_method=interval_method,
         discordant_baseline=baseline_only,
         discordant_candidate=candidate_only,
         p_value=p_value,

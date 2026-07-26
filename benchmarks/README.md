@@ -73,10 +73,15 @@ false-positive rate.
 
 ## Behavioral fixture
 
-`corpus/behavioral/` contains three tasks with five recorded samples per variant.
-The replay exercises assertion pass rates, Wilson intervals, exact McNemar
-testing, task-level bootstrap intervals, provenance validation, and deterministic
-output across hash seeds.
+`corpus/behavioral/` contains eight tasks with five recorded samples per variant.
+The replay exercises assertion pass rates, exact McNemar testing over tasks,
+task-level bootstrap intervals, provenance validation, and deterministic output
+across hash seeds.
+
+Eight is a floor, not a style choice: the exact two-sided test needs at least
+six discordant tasks to reach `alpha=0.05`, so a smaller fixture could not
+demonstrate the significance path at all. Adding samples to fewer tasks does not
+substitute — see [unit of analysis](../docs/behavioral-evaluation.md#unit-of-analysis).
 
 The recordings show behavior only for those tasks and settings. See
 [Behavioral evaluation](../docs/behavioral-evaluation.md) before adding or
