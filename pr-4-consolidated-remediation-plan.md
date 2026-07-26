@@ -5,6 +5,15 @@ Pull request: [#4 — Extend aiharness to agent, skill, and trace evaluation](ht
 Audited head: `36ac5614809a339195209088f2f0bf5cab5d34af`  
 Audit date: 2026-07-26
 
+> **Reviewed 2026-07-26.** Every code-level finding below was independently
+> reproduced against the audited head; see
+> [`pr-4-plan-audit.md`](pr-4-plan-audit.md) for the verification record and
+> [`pr-4-audit-reproductions.py`](pr-4-audit-reproductions.py) for the
+> executable demonstrations. The review corrected seven requirements — three
+> pointed at the wrong code and two prescribed remedies the code defeats —
+> added findings F26–F35, and added the delivery plan this document lacked.
+> Corrections are marked **[R]** in place.
+
 ## Decision
 
 PR #4 is not merge-ready. Treat both submitted `COMMENTED` reviews as blocking:
@@ -64,8 +73,24 @@ Claude's finding C and its duplicate-ID observation are included in the merge pl
 | F23 | v2 transcripts can use v1 record forms and omit the v2 bindings because version-specific record schemas are not enforced | New audit | Blocking |
 | F24 | Transcripts can persist full tool arguments/results and stderr, and collection docs encourage committing them without a redaction or secret-scanning path | New audit | Blocking security requirement |
 | F25 | All validation corpora are self-authored; there are no held-out labels, second annotator, downstream-outcome correlation, or provider/runtime matrix | Both reviews | Blocking for production-quality claims |
+| F26 | `SubprocessRunner` fabricates `latency_ms` on the timeout, error, and no-usage paths; `Usage.recorded` flips to true and F01's honest skip becomes a measured-zero PASS on token and cost budgets | Review 2026-07-26 | Blocking — defeats the F01 fix |
+| F27 | `TriggerScore.precision`/`recall` return `1.0` on a zero denominator, so a selector that never fires passes any precision floor — including the one this plan proposes | Review 2026-07-26 | Blocking — defeats the 5.2 fix |
+| F28 | `parse_generic_agent_json` builds `Usage`, `Step`, `ToolCall`, and `Episode` directly, bypassing every `from_dict` validator; negative token counts are accepted and `total_tokens` goes negative | Review 2026-07-26 | Blocking |
+| F29 | Collection has no incremental persistence and raises on malformed runner output, contradicting the PR's stated "record failure, do not raise" property; a failure on the last task discards every episode already collected | Review 2026-07-26 | Blocking |
+| F30 | `reports_from_behavioral` gates the suite row on `result["direction"]`, a key only the CLI injects, so a library caller's suite row can never fail | Review 2026-07-26 | Blocking (latent) |
+| F31 | The n≤20 exact Wilcoxon enumerates 2ⁿ sign assignments (~1.9 s at n=20) inside a merge gate | Review 2026-07-26 | Should fix |
+| F32 | `case_outcomes` returns `List[bool]` while documenting that `summarize_paired` consumes it directly; it raises `TypeError`, and the test suite silently re-wraps | Review 2026-07-26 | Should fix |
+| F33 | `**/skills/**/*.md` admits a skill's `references/*.md` into the selectable catalog | Review 2026-07-26 | Should fix |
+| F34 | The judge tie-break reads only `samples[0]`, deciding a tie from one arbitrary draw of several recorded | Review 2026-07-26 | Should fix |
+| F35 | Task win/loss compares mean pass rates with float `>`, so a one-ULP difference decides `wins`/`losses` | Review 2026-07-26 | Should fix |
 
 ## Dependency order
+
+**[R]** Corpus re-recording is a long-lead item, not a Phase 6 activity:
+mandatory `task_sha256`/`suite_sha256`/`environment_sha256` (Phase 2) and the
+replacement scenarios (Phase 6) both invalidate every committed transcript, and
+re-recording needs a live model, a runner, a budget, and an owner. It starts
+during Phase 1.
 
 ```mermaid
 flowchart TD
@@ -75,6 +100,8 @@ flowchart TD
     C --> D
     D --> E["5. Fixtures and external validation"]
     E --> F["6. Schema, docs, and CI release gate"]
+    A -.->|"long lead: needs a live model"| G["Re-record every corpus"]
+    G --> E
 ```
 
 ## Phase 0 — Freeze every defect as a failing regression test
@@ -86,7 +113,11 @@ Implement the reproductions before changing behavior. This prevents a broad rewr
 1. Budget semantics:
    - no usage plus a declared budget is `skipped/unverified`, not passed;
    - latency-only measurement does not make cost or tokens equal zero;
-   - an unverified required budget cannot satisfy a gate.
+   - an unverified required budget cannot satisfy a gate;
+   - **[R]** a timed-out or errored `SubprocessRunner` episode leaves tokens
+     and cost unmeasured rather than zero (F26). The audited head reports
+     `terminal=timeout, usage.recorded=True` and passes a 100-token budget
+     with `0 token(s) against a limit of 100`.
 2. Provenance tampering:
    - changing task input, assertions, rubric, order, or suite provenance invalidates the transcript;
    - deleting `environment_sha256` from a v2 record fails;
@@ -94,15 +125,36 @@ Implement the reproductions before changing behavior. This prevents a broad rewr
    - a v2 transcript using `output`/`samples` instead of `episodes` fails;
    - changing a skill description, query, expected selection, selector, or model invalidates recorded selections.
 3. Statistics:
-   - preserve Claude's 9×`+0.1`, 1×`-1.0` estimand-conflict case;
-   - preserve the 21-task tied-rank case where the current p-value crosses `0.05`;
+   - the estimand-conflict case. **[R]** It must be pinned against
+     `summarize_paired` — the binary path `decision` and the exit code read.
+     The same 9×`+0.1`, 1×`−1.0` shape is *not* significant on
+     `summarize_paired_graded` (`p=0.0918`), so a test written there passes on
+     the audited head and proves nothing. The reproducing construction is ten
+     tasks of ten samples: nine going 5/10 → 6/10, one going 10/10 → 0/10,
+     yielding `discordant {baseline_only: 1, candidate_only: 9}`, `p=0.021484`,
+     `effect=-0.01`, `significant=True` → `decision='baseline'`, exit 1;
+   - the tied-rank case above the exact/approximate boundary. **[R]** Pin
+     22 tasks at one tied magnitude, 16 improved and 6 regressed: shipped
+     `p=0.0642` against a tie-corrected `p=0.0346`. Note the direction — the
+     missing correction inflates the variance, so the error is conservative
+     and F06 refuses to certify real improvements rather than passing bad
+     changes. Rank it below F01/F09/F12/F17 accordingly;
    - zero-variance and single-family task suites mark intervals uninformative;
    - `alpha=0.20` computes an 80% interval with the correct quantile;
-   - invalid alpha values fail validation.
+   - invalid alpha values fail validation;
+   - **[R]** the exact Wilcoxon branch completes within the gate's wall-clock
+     budget at n=20 (F31); today it enumerates 2²⁰ sign assignments.
 4. Gate/report agreement:
    - bad trigger F1 causes exit `1`, suite failure, and matching JUnit/SARIF status;
+   - **[R]** an error-severity catalog finding causes exit `1`. On the audited
+     head `trigger.description.empty` emits a failing JUnit case while
+     `_cmd_trigger` returns `OK`; only `--min-f1` can make that command
+     non-zero;
    - advisory findings do not create a failing report;
-   - a behavioral suite that exits `0` cannot emit failing task testcases unless the policy explicitly says task-level regressions gate.
+   - a behavioral suite that exits `0` cannot emit failing task testcases unless the policy explicitly says task-level regressions gate;
+   - **[R]** the suite gate is decided from the gate object, not from a string
+     a single caller injects (F30): `reports_from_behavioral` given a
+     `run_behavioral_eval` result must be able to fail.
 5. Parser and validation:
    - `refusal` maps to `refused`;
    - `max_tokens`, `length`, `content_filter`, `cancelled`, and unknown states never become `complete`;
@@ -114,11 +166,22 @@ Implement the reproductions before changing behavior. This prevents a broad rewr
 6. Runner/security:
    - child environment contains only the configured allowlist;
    - same-size rewrites and deletions appear in the workspace diff;
-   - redaction removes configured sensitive fields before serialization.
+   - redaction removes configured sensitive fields before serialization;
+   - **[R]** a runner failure on one task does not discard the episodes
+     already collected for the others (F29).
+
+7. **[R]** Triggering metrics:
+   - precision and recall on a zero denominator are not `1.0`, and a selector
+     that fires nothing cannot pass a precision floor (F27);
+   - a skill's `references/*.md` does not enter the selectable catalog (F33).
 
 ### Exit criterion
 
-Every finding F01–F24 has at least one test that fails on the audited head for the expected reason.
+**[R]** Every finding F01–F24 and F26–F35 has at least one test that fails on
+the audited head for the expected reason. F25 is external validation and has no
+Phase 0 reproduction; it is discharged in Phase 6 alone. The twenty-two
+demonstrations in `pr-4-audit-reproductions.py` are the starting point — each
+one becomes a test, and the script is deleted when the last one is converted.
 
 ## Phase 1 — Define coherent public contracts
 
@@ -145,6 +208,20 @@ cost_usd: float | null
 ```
 
 This preserves a measured zero while distinguishing it from absent data.
+
+**[R] The representation alone does not close F01.** Whatever writes usage must
+also stop inventing it. `SubprocessRunner` synthesizes `latency_ms` on three
+paths — timeout, non-zero exit, and any parsed episode reporting no usage of
+its own — which flips presence to true for every field consumer and turns the
+honest skip back into a measured-zero pass. A runner records latency as
+measured and leaves tokens and cost null. Paired requirement in 4.2.
+
+**[R] Fail-closed is a breaking change and needs a migration window.** Every
+existing suite that declares a budget against a runner reporting no usage goes
+green → red on upgrade with no author action. Warn for one minor version with
+the rule id in the message so it can be suppressed deliberately, then fail. The
+definition of done requires this for every advisory→blocking transition, not
+only this one.
 
 ### 1.2 One gate-decision object
 
@@ -256,7 +333,11 @@ Create an explicit normalization layer followed by `Episode.from_dict` validatio
 - represent unknown terminal states as `unknown`/`error`, or reject them;
 - parse booleans by accepted values rather than `bool(value)`;
 - reject malformed step, call, usage, output, and file fields;
-- validate non-negative usage;
+- validate non-negative usage — **[R]** the root cause is that the parser
+  constructs `Usage`, `Step`, `ToolCall`, and `Episode` directly, so no
+  validator runs on the collection path at all (F28). Routing normalization
+  output through `Episode.from_dict` fixes the whole class, and no dataclass
+  should be constructed from provider data anywhere else;
 - preserve successful-run stderr as diagnostic metadata when appropriate.
 
 Provider-specific adapters should own provider-specific stop-reason mappings. The generic adapter must fail safely.
@@ -275,18 +356,34 @@ If the project retains task-direction as the default gate instead, `decision` mu
 
 Additional corrections:
 
-- rename all McNemar-over-rates fields to exact sign-test terminology;
-- implement correct tied-rank variance or exact dynamic programming above 20 tasks;
+- rename all McNemar-over-rates fields to exact sign-test terminology —
+  **[R]** including `docs/behavioral-evaluation.md`, which carries the label in
+  three places, and the console line `McNemar p=` in `cli.py`;
+- implement correct tied-rank variance or exact dynamic programming above 20
+  tasks — **[R]** and use the same dynamic program *below* 20, replacing the
+  2ⁿ enumeration rather than sitting beside it (F31);
 - remove coverage exclusions from gate-deciding statistical branches;
 - compute arbitrary normal quantiles with `statistics.NormalDist().inv_cdf`;
 - validate `0 < alpha < 1`, `0 <= min_f1 <= 1`, and `0 <= collision_threshold <= 1`;
 - mark intervals uninformative for fewer than two independent families or zero between-unit variance;
 - reject unequal sample counts unless a documented missing-data policy is explicitly selected;
-- report per-task sample counts rather than one misleading maximum.
+- report per-task sample counts rather than one misleading maximum;
+- **[R]** compare per-task rates with a tolerance rather than float `>`, so a
+  one-ULP difference cannot decide a task's winner (F35);
+- **[R]** decide a judge tie-break over all recorded samples, or record in
+  `decided_by` that it read one (F34).
 
 ### Exit criterion
 
-The primary decision, estimate, interval, and p-value all refer to the same estimand and cannot disagree by construction.
+The primary decision, estimate, interval, and p-value all refer to the same
+estimand and cannot disagree by construction.
+
+**[R]** "Cannot disagree" is checkable only against known-good values, and the
+package ships no numerical dependency to check against. Commit an oracle
+fixture: p-values, intervals, and rank statistics computed once with a
+reference implementation and stored as constants, asserted against in CI.
+Without it the criterion is reviewed by reading, which is how the current
+estimands shipped.
 
 ## Phase 4 — Harden collection and execution
 
@@ -297,7 +394,12 @@ Generate and record a deterministic collection schedule:
 - block by task and sample;
 - randomize or alternate baseline/candidate order within each block;
 - persist seed, actual order, timestamp, provider request ID, model version, and retry count;
-- never execute all baseline work before all candidate work.
+- never execute all baseline work before all candidate work;
+- **[R]** persist incrementally, so a runner failure part-way through does not
+  discard the episodes already collected and paid for (F29). The PR already
+  claims this property — "crashing on the first bad task would lose every other
+  task's recording" — while `RunnerError` on malformed output does exactly
+  that. Either the checkpoint exists or the claim comes out of the PR body.
 
 ### 4.2 Process environment
 
@@ -341,19 +443,33 @@ A transcript can be safely reviewed and committed without inheriting host creden
 - Treat duplicate IDs as `trigger.catalog.duplicate-id` errors.
 - Validate selected and expected IDs against the active catalog.
 - Preserve catalog paths so same-named resources remain distinguishable.
+- **[R]** Narrow `_CATALOG_PATTERNS`: `**/skills/**/*.md` admits a skill's own
+  `references/*.md`, which is inside the scanned root and genuinely not
+  selectable, so include/exclude roots do not cover it (F33).
 
 ### 5.2 Real trigger gate
+
+**[R]** `--min-f1` already ships (`cli.py:718`); it is not the missing piece.
+What is absent is any way to fail on a catalog error: `trigger.description.empty`
+is severity `error`, emits a failing JUnit case and a `trigger.catalog` gate,
+and `_cmd_trigger` still returns `OK`. Restate F07 as "the trigger command
+cannot fail on catalog errors, and CI exercises neither gate."
 
 Add:
 
 - `--fail-on-severity`;
-- `--min-f1`;
-- `--min-exact-match`;
-- optional precision and recall floors;
+- `--min-exact-match` — **[R]** and make this the primary floor: it has no
+  degenerate branch, whereas precision does;
+- optional precision and recall floors, **[R]** but only after defining the
+  zero-denominator case. Both currently return `1.0` when nothing fires, so a
+  selector that never triggers passes any precision floor (F27);
 - versioned cases and selections;
 - active-catalog root/exclusion configuration.
 
-Update CI to run the scored post-change catalog with explicit thresholds. A deliberately bad `before` fixture must fail.
+Update CI to run the scored post-change catalog with explicit thresholds. A
+deliberately bad `before` fixture must fail. **[R]** Today CI passes neither
+`--min-f1` nor `--cases`, so the scored half never runs and the static half
+cannot fail — the step is decorative on its own repository.
 
 ### 5.3 Report consistency
 
@@ -473,11 +589,47 @@ Required jobs:
 - scored trigger gate with explicit floors;
 - behavioral/agent gate over independent families;
 - secret-scanning fixture;
-- coverage with no exclusion for gate-deciding branches.
+- coverage with no exclusion for gate-deciding branches;
+- **[R]** a wall-clock budget on the gate itself, so the statistics cannot
+  regress into another exponential branch (F31);
+- **[R]** the tamper matrix replayed against the *previous* release's
+  fixtures, so a schema change that silently starts accepting old evidence is
+  caught by CI rather than by a user.
 
 ### Exit criterion
 
 All jobs pass, the bad-control fixtures fail for the intended reasons, and documentation examples reproduce the same statuses as CI.
+
+## [R] Delivery
+
+### This cannot merge as one pull request
+
+Thirty-five findings across seven phases gating one PR is not reviewable, and
+the reviewer who reaches Phase 6 will be reading a diff whose Phase 1 contracts
+they approved weeks earlier. Split along the dependency graph's own seams:
+
+| PR | Contents | Why it stands alone |
+|---|---|---|
+| 1 | Phase 0 reproductions + Phase 1 contracts (`GateDecision`, tri-state checks, per-field usage) | the contracts are the interface every later phase is written against |
+| 2 | Phase 2 provenance + Phase 3 parsing and statistics | closes every finding that lets a bad change through the gate |
+| 3 | Phase 4 collection hardening + Phase 5 triggering and reporting | closes the credential-inheritance and secret-persistence findings |
+| 4 | Phase 6 corpora + Phase 7 schema, docs, CI | the evidence claim, which a reader should be able to check last |
+
+PR 2 is the merge gate's correctness and must land before anything describes
+the gate as trustworthy.
+
+### The narrower option, and the recommendation
+
+The plan as written has one route: fix everything, then merge. There is a
+second, which 5.4 half-proposes without following through — **ship Phases 0–3
+as the gate, mark the Phase 4–5 capabilities `experimental` and library-only,
+and defer Phase 6.** That turns F18 from a defect into a scope statement and
+gets the correctness fixes to users months earlier.
+
+Recommend the narrow route unless transcript collection is already on someone's
+critical path. If it is taken, the PR body's capability table must read
+`library-only, unstable` beside every Phase 4–5 entry; today it presents them
+as shipped phases.
 
 ## Suggested commit sequence
 
@@ -498,8 +650,14 @@ Keep each commit independently testable and reference the finding IDs it closes.
 
 PR #4 may be re-reviewed only when:
 
-- F01–F25 are mapped to code/tests/docs in the PR description;
+- **[R]** F01–F35 are mapped to code/tests/docs in the PR description;
 - every Phase 0 reproduction passes after the fix and fails on the audited head;
+- **[R]** `pr-4-audit-reproductions.py` has been fully converted into tests and
+  deleted;
+- **[R]** no check moves from advisory to blocking without a documented
+  migration window;
+- **[R]** every new gate ships with a bad-control fixture that fails for the
+  intended reason;
 - no v2 evidence can be replayed after relevant task, catalog, selector, model, tool, runtime, or environment mutation;
 - unmeasured requirements cannot produce a passing gate;
 - the primary statistical decision uses one coherent estimand;
