@@ -12,7 +12,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Callable, Dict, List
+from typing import Dict, List, Protocol
 
 from aiharness.detect import Resource, ResourceType
 from aiharness.textregions import instruction_lines, operative_prose
@@ -38,7 +38,24 @@ class MetricResult:
         }
 
 
-Analyzer = Callable[[Resource], MetricResult]
+class Analyzer(Protocol):
+    """A decorated metric function.
+
+    ``@analyzer`` attaches the metric's identity to the function it
+    wraps, and several modules read it back — the rule catalog, the
+    calibration table, the scorecard. Declaring the shape here is what
+    lets a type checker see those attributes instead of a bare callable,
+    which matters because this package ships ``py.typed`` and consumers
+    are entitled to the annotations being true.
+    """
+
+    metric_id: str
+    metric_name: str
+
+    def __call__(self, resource: Resource) -> MetricResult:  # pragma: no cover
+        ...
+
+
 ALL_ANALYZERS: List[Analyzer] = []
 
 
@@ -74,10 +91,10 @@ def analyzer(metric_id: str, name: str, weights: Dict[ResourceType, float]):
                 details=dict(details),
             )
 
-        wrapped.metric_id = metric_id
-        wrapped.metric_name = name
+        wrapped.metric_id = metric_id  # type: ignore[attr-defined]
+        wrapped.metric_name = name  # type: ignore[attr-defined]
         wrapped.__name__ = fn.__name__
-        ALL_ANALYZERS.append(wrapped)
+        ALL_ANALYZERS.append(wrapped)  # type: ignore[arg-type]
         return wrapped
 
     return decorate

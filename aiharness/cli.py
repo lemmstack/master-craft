@@ -21,7 +21,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Callable, List, Optional, Tuple
 
 from aiharness import __version__
 from aiharness.determinism import prove_determinism
@@ -84,12 +84,13 @@ def _cmd_compare(args) -> int:
         baseline_text = Path(args.baseline).read_text(encoding="utf-8")
     else:
         rel = os.path.relpath(os.path.abspath(args.path), os.path.abspath(args.repo))
-        baseline_text = git_show(args.repo, args.git_base, rel)
-        if baseline_text is None:
+        shown = git_show(args.repo, args.git_base, rel)
+        if shown is None:
             print(
                 f"error: {rel!r} not found at ref {args.git_base!r}", file=sys.stderr
             )
             return USAGE_ERROR
+        baseline_text = shown
     spec, policy = _spec_and_policy(args.config, lookup)
     result = evaluate_change(
         baseline_text=baseline_text,
@@ -268,11 +269,12 @@ def _emit_reports(args, resources: List[ResourceReport]) -> None:
     and JUnit for the test widget from a single analysis pass.
     """
     items = all_items(resources)
-    for attribute, renderer, payload in (
+    renderers: List[Tuple[str, Callable[[Any], str], Any]] = [
         ("sarif", render_sarif, items),
         ("code_quality", render_code_quality, items),
         ("junit", render_junit, resources),
-    ):
+    ]
+    for attribute, renderer, payload in renderers:
         destination = getattr(args, attribute, None)
         if not destination:
             continue
@@ -582,12 +584,14 @@ def _cmd_behavioral(args) -> int:
         # costs review attention and still drifts.
         from aiharness.triggering import reference_usage
 
+        from aiharness.behavioral import as_episodes
+
         result["reference_usage"] = {
             variant: reference_usage(
                 [
                     episode
                     for task in tasks
-                    for episode in model_fn(instructions, task.input)
+                    for episode in as_episodes(model_fn(instructions, task.input))
                 ],
                 list(args.references),
             )

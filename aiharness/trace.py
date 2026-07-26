@@ -189,7 +189,7 @@ class Usage:
         unknown = sorted(set(data) - known)
         if unknown:
             raise TraceError(f"{context}: unknown field(s) {unknown}")
-        values = {}
+        values: Dict[str, Optional[int]] = {}
         for key in ("input_tokens", "output_tokens", "latency_ms"):
             if key not in data or data[key] is None:
                 values[key] = None

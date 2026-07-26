@@ -397,7 +397,7 @@ def _assertion_pass_rate(episode: Episode, assertions: dict) -> float:
     return episode_pass_rate(episode, assertions, resource_name="output.txt")
 
 
-def _as_samples(value) -> List[Episode]:
+def as_episodes(value) -> List[Episode]:
     """Normalize a model callable's return to a list of episodes.
 
     Accepts a bare string, a list of strings, an ``Episode``, or a list
@@ -449,9 +449,13 @@ def _variant_trace_summary(episodes: List[Episode]) -> dict:
     # proportion to how much telemetry is missing — the reported figure
     # then looks like a cost improvement caused by the change.
     measured_tokens = [
-        ep.usage.total_tokens for ep in episodes if ep.usage.tokens_measured
+        ep.usage.total_tokens
+        for ep in episodes
+        if ep.usage.total_tokens is not None
     ]
-    measured_cost = [ep.usage.cost_usd for ep in episodes if ep.usage.cost_measured]
+    measured_cost = [
+        ep.usage.cost_usd for ep in episodes if ep.usage.cost_usd is not None
+    ]
     if measured_tokens:
         summary["mean_total_tokens"] = round(
             sum(measured_tokens) / len(measured_tokens), 1
@@ -548,8 +552,8 @@ def run_behavioral_eval(
     baseline_scores: List[float] = []
     candidate_scores: List[float] = []
     for task in tasks:
-        baseline_samples = _as_samples(model_fn(baseline_instructions, task.input))
-        candidate_samples = _as_samples(model_fn(candidate_instructions, task.input))
+        baseline_samples = as_episodes(model_fn(baseline_instructions, task.input))
+        candidate_samples = as_episodes(model_fn(candidate_instructions, task.input))
         baseline_rates = [
             _assertion_pass_rate(output, task.assertions)
             for output in baseline_samples
@@ -580,12 +584,12 @@ def run_behavioral_eval(
             # The judge compares prose, so it sees the final output. Tool
             # use and step counts are the assertions' job — they decided
             # above, and only an exact tie reaches here.
-            decision = judge.compare_debiased(
+            judged = judge.compare_debiased(
                 baseline_samples[0].final_output,
                 candidate_samples[0].final_output,
                 rubric,
             )
-            winner, decided_by = decision.winner, "judge"
+            winner, decided_by = judged.winner, "judge"
         else:
             winner, decided_by = "tie", "assertions"
         wins += winner == "candidate"

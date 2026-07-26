@@ -617,7 +617,7 @@ def collect_transcript(
                     "episodes": [episode.as_dict() for episode in episodes],
                 }
             )
-    payload = {
+    payload: Dict[str, Any] = {
         "version": TRANSCRIPT_VERSION,
         "environment": environment.as_dict(),
         "environment_sha256": env_digest,

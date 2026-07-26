@@ -31,13 +31,39 @@ jobs:
           path: ruff.log
           retention-days: 5
 
+  types:
+    # This package ships py.typed, which promises consumers that its
+    # annotations are true. Nothing checked them, so the promise was
+    # untested: adapter and analyzer contracts were typed as bare
+    # objects and callables that could not carry the attributes every
+    # caller reads back off them.
+    name: Static types (mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          pip install -c constraints.txt -e .
+          pip install mypy
+      - name: Check
+        run: mypy aiharness --ignore-missing-imports 2>&1 | tee mypy.log
+      - name: Upload type diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mypy-diagnostics
+          path: mypy.log
+
   tests:
     name: Test suite (coverage >= 90%) — py${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0

@@ -32,7 +32,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from aiharness.findings import Finding, sort_findings
 from aiharness.gate import GateDecision
@@ -560,7 +560,7 @@ def _validated_selections(
 
 def score_selections(
     cases: Sequence[TriggerCase],
-    selections: Dict[str, Sequence[str]],
+    selections: Mapping[str, Sequence[str]],
 ) -> Tuple[TriggerScore, List[dict]]:
     """Score recorded selections against labelled expectations.
 
@@ -610,7 +610,7 @@ def score_selections(
 
 
 def case_outcomes(
-    cases: Sequence[TriggerCase], selections: Dict[str, Sequence[str]]
+    cases: Sequence[TriggerCase], selections: Mapping[str, Sequence[str]]
 ) -> List[List[bool]]:
     """Per-query exact-match outcomes, shaped for the paired statistics.
 
