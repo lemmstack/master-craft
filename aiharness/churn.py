@@ -41,6 +41,7 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Sequence
 
+from aiharness.findings import Finding
 from aiharness.textregions import instruction_lines
 
 #: Fraction of the baseline's operative instructions that must be
@@ -261,7 +262,7 @@ def evidence_findings(
     moved: bool,
     path: Optional[str] = None,
     churn_threshold: float = DEFAULT_CHURN_THRESHOLD,
-) -> List["Finding"]:  # noqa: F821 - imported lazily to keep the import graph flat
+) -> List[Finding]:
     """The findings that say what this layer could and could not judge.
 
     Both are warnings and neither fails a gate by default. That is
@@ -269,8 +270,6 @@ def evidence_findings(
     wants absence of evidence to block a merge says so with
     ``require_substantive_direction`` rather than having it imposed.
     """
-    from aiharness.findings import Finding
-
     findings: List[Finding] = []
     ratio = churn.semantic_churn_ratio
     if ratio >= churn_threshold and not moved:
@@ -321,7 +320,7 @@ def evidence_findings(
 def summarize(
     churn: ChurnReport,
     basis: str,
-    findings: Sequence["Finding"] = (),  # noqa: F821
+    findings: Sequence[Finding] = (),
     churn_threshold: float = DEFAULT_CHURN_THRESHOLD,
 ) -> dict:
     """The ``evidence`` block attached to a comparison payload."""

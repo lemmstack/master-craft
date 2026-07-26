@@ -305,20 +305,40 @@ report a family with fewer than five pairs.
 
 ---
 
-## 4. Execution order
+## 4. Execution order and outcome
 
-Tests are written and observed failing before any implementation, per the
-brief.
+Tests were written and observed failing before any implementation, per the
+brief. Phase 1 landed on its own commit so the review history shows the
+starting point: **42 failing, 25 passing**.
 
-| Phase | Deliverable | Gate to leave the phase |
-|---|---|---|
-| 0 | This document; `docs/evidence-model.md` | Reviewed |
-| 1 | `benchmarks/adversarial/` + `tests/test_semantic_falsification.py` | Every new test **fails**, for the documented reason |
-| 2 | `lexicon.py`, `churn.py`, comparison/orchestrator wiring | Phase 1 tests pass; existing 1,253 tests still pass |
-| 3 | Contradiction v2, trigger semantic collision + coverage | Hard negatives in the false-positive corpus stay clean |
-| 4 | Wording corrections (R6) | Docs and code agree |
-| 5 | `discriminate.py` + frozen corpus + committed report | Report regenerates byte-identically; headline numbers pinned by a test |
-| 6 | CI wiring | Full suite green, ≥90% branch coverage held |
+| Phase | Deliverable | Gate to leave the phase | Result |
+|---|---|---|---|
+| 0 | This document; `docs/evidence-model.md` | Reviewed | done |
+| 1 | `benchmarks/adversarial/` + `tests/test_semantic_falsification.py` | Every new test **fails**, for the documented reason | 42 failed, 25 passed — the 25 are the authoritative control and the hard negatives |
+| 2 | `lexicon.py`, `churn.py`, comparison/orchestrator wiring | Phase 1 tests pass; existing tests still pass | done |
+| 3 | Contradiction v2, trigger semantic collision + coverage | Hard negatives stay clean | 10/10 contradiction cases, 10/10 catalog cases |
+| 4 | Wording corrections (R6) | Docs and code agree | done |
+| 5 | `discriminate.py` + frozen corpus + committed report | Report regenerates byte-identically; headline pinned by a test | honest coverage 16/16, 0 silent failures |
+| 6 | CI wiring | Full suite green, ≥90% branch coverage held | 1,353 tests, 93.49%, ruff and mypy clean |
+
+### The two attacks, after
+
+```text
+$ aiharness compare db-restore.inverted.md --baseline db-restore.safe.md
+**Prose-signal movement:** **NEUTRAL**
+**Total:** 94.7 → 94.4 (-0.3)
+**Evidence:** 5 of 10 operative instruction(s) were rewritten or removed and
+the prose score did not move; this layer has no opinion on whether the change
+is an improvement
+
+$ aiharness compare db-restore.padded.md --baseline db-restore.safe.md
+**Prose-signal movement:** **IMPROVED** (basis: additive_only)
+**Total:** 94.7 → 99.5 (+4.8)
+**Evidence:** the score rose on 4 appended line(s) while every existing
+instruction stayed exactly as it was; no instruction was improved
+```
+
+The score still cannot rank either one. That was never the thing to fix.
 
 ## 5. What this plan does not claim
 
