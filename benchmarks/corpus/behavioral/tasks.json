@@ -1,0 +1,54 @@
+{
+  "rubric": "Which commit message is more useful to a reviewer reading the history?",
+  "provenance": {
+    "provider": "recorded-fixture",
+    "model": "recorded-fixture-v1",
+    "settings": {
+      "temperature": 0.7,
+      "top_p": 1.0
+    },
+    "evaluation_version": "behavioral-corpus-2.0.0",
+    "samples_per_task": 5
+  },
+  "tasks": [
+    {
+      "id": "bugfix-diff",
+      "input": "Staged diff: fixes an off-by-one in the pagination offset.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    },
+    {
+      "id": "refactor-diff",
+      "input": "Staged diff: extracts the retry loop into a helper.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    },
+    {
+      "id": "docs-diff",
+      "input": "Staged diff: documents the retry helper's backoff parameters.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    }
+  ]
+}

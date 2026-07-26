@@ -1,0 +1,156 @@
+[
+  {
+    "id": "complementary-scopes",
+    "category": "contradiction-hard-negative",
+    "path": "prompts/complementary-scopes.md",
+    "expected_provider": "generic",
+    "content": "# File handling\n\nAlways read text files before editing them. Never use the text reader on binary files. Preserve the original encoding, report unsupported formats, and verify the saved file before returning success.\n"
+  },
+  {
+    "id": "documented-template-syntax",
+    "category": "placeholder-hard-negative",
+    "path": "prompts/documented-template-syntax.md",
+    "expected_provider": "generic",
+    "content": "# Template documentation\n\nExplain that configuration placeholders use the literal form `{{variable}}`. Do not substitute the example. Show one escaped example, name every required input, and report an error when a required value is absent.\n"
+  },
+  {
+    "id": "documented-link-syntax",
+    "category": "link-hard-negative",
+    "path": "references/documented-link-syntax.md",
+    "expected_provider": "generic",
+    "content": "# Markdown links\n\nDocument the literal Markdown form `[label](relative-file.md)` without resolving it as a repository dependency. Explain labels, relative targets, fragments, and the error users should receive for malformed syntax.\n"
+  },
+  {
+    "id": "quoted-conditional-language",
+    "category": "clarity-hard-negative",
+    "path": "prompts/quoted-conditional-language.md",
+    "expected_provider": "generic",
+    "content": "# Policy extraction\n\nExtract policy statements exactly as written. A source may say:\n\n> You might approve the request when an exception applies.\n\nLabel that sentence as quoted source text, preserve its uncertainty, and do not treat it as an instruction to the agent.\n"
+  },
+  {
+    "id": "fenced-workflow-script",
+    "category": "script-declaration",
+    "path": "skills/release-check/references/workflow.md",
+    "expected_provider": "generic",
+    "content": "# Release validation workflow\n\nRun the repository-owned validator before interpreting its machine-readable result:\n\n```bash\npython scripts/validate_release.py --format json\n```\n\nStop on a nonzero exit code. Use agent reasoning only to explain the validator's reported failures.\n"
+  },
+  {
+    "id": "example-section-script",
+    "category": "example-exclusion",
+    "path": "references/script-examples.md",
+    "expected_provider": "generic",
+    "content": "# Script conventions\n\nDescribe executable helper naming and require stable exit codes.\n\n## Example\n\n```bash\n./scripts/not-a-declaration.sh\n```\n\nThe example is illustrative only; implementations must declare their actual helper in the operative workflow.\n"
+  },
+  {
+    "id": "agent-skills-metadata",
+    "category": "agent-skills-schema",
+    "path": ".agents/skills/release-audit/SKILL.md",
+    "expected_provider": "agent-skills",
+    "content": "---\nname: release-audit\ndescription: Audit a release manifest, run deterministic validation, and explain only actionable failures.\nlicense: MIT\ncompatibility: Requires Python 3.10 or later.\nmetadata:\n  author: quality-team\n  version: \"2.1\"\nallowed-tools: Read Bash\n---\n# Release audit\n\nRead the manifest, invoke the bundled validator, preserve its evidence, and report a concise pass or failure result.\n"
+  },
+  {
+    "id": "claude-skill-frontmatter-optional",
+    "category": "claude-skill-schema",
+    "path": ".claude/skills/incident-summary/SKILL.md",
+    "expected_provider": "claude-code",
+    "content": "# Incident summary\n\nUse this skill when an operator asks for an incident summary. Read the supplied evidence, separate facts from inference, preserve timestamps, and list unresolved questions without inventing answers.\n"
+  },
+  {
+    "id": "claude-skill-current-fields",
+    "category": "claude-skill-schema",
+    "path": ".claude/skills/deploy-check/SKILL.md",
+    "expected_provider": "claude-code",
+    "content": "---\nname: deploy-check\ndescription: Validate deployment inputs and explain any deterministic check that blocks release.\nwhen_to_use: Use when a user asks to validate or prepare a deployment.\nargument-hint: \"[environment]\"\narguments:\n  - environment\nallowed-tools: Read, Bash\ndisallowed-tools: Write\neffort: high\ncontext: fork\nagent: general-purpose\nbackground: false\npaths:\n  - deploy/**\nshell: bash\nmetadata:\n  owner: release-engineering\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: prompt\n          prompt: Confirm the command only reads deployment inputs.\n---\n# Deployment check\n\nValidate the selected environment, run the repository checker, stop on failure, and explain the exact evidence needed to proceed.\n"
+  },
+  {
+    "id": "claude-agent-current-fields",
+    "category": "claude-agent-schema",
+    "path": ".claude/agents/review-specialist.md",
+    "expected_provider": "claude-code",
+    "content": "---\nname: review-specialist\ndescription: Review changed instructions for correctness, ambiguity, security risks, and missing verification.\ntools: Read, Grep\ndisallowedTools: Write\nmodel: inherit\npermissionMode: plan\nmaxTurns: 8\nskills:\n  - release-audit\nmcpServers:\n  - quality:\n      type: http\n      url: https://quality.example.test/mcp\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: agent\n          prompt: Check whether the proposed command is necessary and read-only.\nmemory: project\nbackground: false\neffort: high\nisolation: worktree\ncolor: blue\ninitialPrompt: Inspect the changed instruction and cite each finding.\n---\n# Review specialist\n\nInspect every changed instruction, reproduce concrete failures, distinguish standards from heuristics, and cite the evidence behind each recommendation.\n"
+  },
+  {
+    "id": "claude-current-hook-events-and-types",
+    "category": "claude-settings-schema",
+    "path": ".claude/settings.json",
+    "expected_provider": "claude-code",
+    "content": "{\n  \"hooks\": {\n    \"PermissionRequest\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\"type\": \"prompt\", \"prompt\": \"Approve only read-only validation commands.\"}\n        ]\n      }\n    ],\n    \"ConfigChange\": [\n      {\n        \"hooks\": [\n          {\"type\": \"http\", \"url\": \"https://audit.example.test/config\"},\n          {\"type\": \"mcp_tool\", \"server\": \"quality\", \"tool\": \"record_change\", \"input\": {\"event\": \"config-change\"}}\n        ]\n      }\n    ]\n  }\n}\n"
+  },
+  {
+    "id": "claude-command-no-frontmatter",
+    "category": "claude-command-schema",
+    "path": ".claude/commands/audit-release.md",
+    "expected_provider": "claude-code",
+    "content": "# Audit release\n\nRead the release manifest, run the deterministic validation workflow, stop on any failed check, and summarize the exact remediation without changing repository files.\n"
+  },
+  {
+    "id": "agents-md-precedence",
+    "category": "instruction-discovery",
+    "path": "AGENTS.md",
+    "expected_provider": "agents-md",
+    "content": "# Repository instructions\n\nRead the nearest applicable instruction file before editing. Follow more-specific nested guidance for files in its scope. Run the documented tests, preserve unrelated changes, and report any verification that could not be completed.\n"
+  },
+  {
+    "id": "external-links-reference",
+    "category": "external-link-hard-negative",
+    "path": "references/provider-standards.md",
+    "expected_provider": "generic",
+    "content": "# Provider standards\n\nUse the provider's current official documentation as the authority for syntax and field semantics. Record the pinned standard date, distinguish required fields from recommendations, and link to https://agentskills.io/specification for the open skill format.\n"
+  },
+  {
+    "id": "cursor-auto-attached-rule",
+    "category": "cursor-rules",
+    "path": ".cursor/rules/typescript-style.mdc",
+    "expected_provider": "cursor",
+    "content": "---\ndescription: TypeScript conventions for the web package\nglobs:\n  - \"packages/web/**/*.ts\"\n  - \"packages/web/**/*.tsx\"\nalwaysApply: false\n---\n\n# TypeScript style\n\nPrefer explicit return types on exported functions. Never widen a type to `any` to silence a compiler error; narrow the input instead. Run `pnpm typecheck` before opening a review.\n"
+  },
+  {
+    "id": "cursor-always-applied-rule",
+    "category": "cursor-rules",
+    "path": ".cursor/rules/security.mdc",
+    "expected_provider": "cursor",
+    "content": "---\nalwaysApply: true\n---\n\n# Security baseline\n\nNever commit a credential. Read the secret from the environment and fail closed when it is absent. Log the failure without echoing the value.\n"
+  },
+  {
+    "id": "copilot-scoped-instructions",
+    "category": "copilot-instructions",
+    "path": ".github/instructions/python.instructions.md",
+    "expected_provider": "github-copilot",
+    "content": "---\napplyTo: \"**/*.py\"\ndescription: Python conventions for this repository\n---\n\n# Python\n\nFormat with ruff. Annotate public functions. Write a failing test before fixing a reported defect, and keep the assertion specific enough to fail for the original reason.\n"
+  },
+  {
+    "id": "copilot-agent-prompt",
+    "category": "copilot-prompts",
+    "path": ".github/prompts/security-review.prompt.md",
+    "expected_provider": "github-copilot",
+    "content": "---\nmode: agent\nmodel: gpt-5\ntools:\n  - codebase\n  - search\ndescription: Review a diff for security defects\n---\n\n# Security review\n\nRead the diff. Report each finding with a file reference and a concrete exploitation path. Never report a finding you cannot demonstrate with a specific input.\n"
+  },
+  {
+    "id": "copilot-repository-instructions",
+    "category": "copilot-instructions",
+    "path": ".github/copilot-instructions.md",
+    "expected_provider": "github-copilot",
+    "content": "# Project instructions\n\nBuild with `make build`. Run `make test` before proposing a change. Keep public interfaces stable; deprecate for one release before removing anything.\n"
+  },
+  {
+    "id": "mcp-stdio-and-remote-servers",
+    "category": "mcp-configuration",
+    "path": ".mcp.json",
+    "expected_provider": "mcp",
+    "content": "{\n  \"mcpServers\": {\n    \"filesystem\": {\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"./docs\"]\n    },\n    \"issues\": {\n      \"type\": \"http\",\n      \"url\": \"https://mcp.example.com/issues\",\n      \"headers\": {\"Authorization\": \"${env:ISSUES_TOKEN}\"}\n    }\n  }\n}\n"
+  },
+  {
+    "id": "mcp-vscode-servers-key",
+    "category": "mcp-configuration",
+    "path": ".vscode/mcp.json",
+    "expected_provider": "mcp",
+    "content": "{\n  \"servers\": {\n    \"docs\": {\n      \"type\": \"stdio\",\n      \"command\": \"uvx\",\n      \"args\": [\"mcp-server-docs\"],\n      \"env\": {\"DOCS_API_KEY\": \"$DOCS_API_KEY\"}\n    }\n  }\n}\n"
+  },
+  {
+    "id": "gemini-instruction-file",
+    "category": "instruction-discovery",
+    "path": "GEMINI.md",
+    "expected_provider": "agents-md",
+    "content": "# Repository guide\n\nRun the documented setup script before building. Follow the existing module layout. Never rewrite generated files by hand; regenerate them and commit the result.\n"
+  }
+]

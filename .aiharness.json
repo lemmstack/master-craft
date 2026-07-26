@@ -1,0 +1,23 @@
+{
+  "neutral_band": 1.0,
+  "new_resource_min_score": 70.0,
+  "resources": {
+    "examples/prompts/summarize.md": {
+      "type": "prompt",
+      "must_contain": ["three bullet points"],
+      "must_not_contain": ["lorem ipsum"],
+      "max_tokens": 2000,
+      "min_score": 70
+    },
+    "examples/agents/*.md": {
+      "type": "agent",
+      "required_sections": ["Rules"],
+      "min_score": 70
+    },
+    "examples/skills/**/SKILL.md": {
+      "type": "skill",
+      "required_sections": ["Steps"],
+      "min_score": 70
+    }
+  }
+}

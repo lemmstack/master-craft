@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python skills/release/scripts/validate.py"
+          }
+        ]
+      }
+    ]
+  }
+}
+

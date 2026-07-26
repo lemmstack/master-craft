@@ -1,1 +1,126 @@
-# master-craft
+# master-craft / aiharness
+
+`aiharness` is a deterministic test harness for AI-facing repository resources:
+prompts, agents, skills, rules, commands, hooks, MCP configuration, and reference
+documents. It validates provider formats, analyzes repository structure, scores
+review heuristics, enforces project policy, and can replay recorded behavioral
+evaluations without calling a model during CI.
+
+> `aiharness` provides structured evidence for review and policy gates. Its
+> lexical score is not proof that an instruction is semantically correct or
+> that every model will follow it.
+
+## What it does
+
+```mermaid
+flowchart TD
+    A["AI resource or changed files"] --> B["Provider schema validation"]
+    A --> C["Repository and script validation"]
+    A --> D["14 deterministic lint metrics"]
+    B --> E["Policy and exact expectations"]
+    C --> E
+    D --> E
+    E --> F["Human report and versioned JSON"]
+    E --> G["SARIF, Code Quality, and JUnit"]
+    H["Recorded baseline and candidate outputs"] --> I["Behavioral replay and statistics"]
+```
+
+| Layer | Answers | Examples |
+|---|---|---|
+| Provider schema | Is this file valid for the tool that consumes it? | Claude Code frontmatter, Cursor activation, MCP transports |
+| Repository | Are references and executable helpers structurally sound? | Missing links, cycles, escaping paths, script syntax |
+| Heuristic lint | What deserves human review? | Ambiguity, hedging, filler, duplication, long sentences |
+| Policy | May this revision pass the project gate? | Score floor, validity, named profiles, exact assertions |
+| Behavioral | Did recorded model behavior change on fixed tasks? | Paired pass rates, effect size, confidence interval, McNemar test |
+
+The layers remain separate in output. An authoritative schema error is not
+averaged into a prose score, and a behavioral result never modifies a static
+scorecard.
+
+## Quick start
+
+Requirements: Python 3.10 or newer and Git for revision-aware commands.
+
+```bash
+git clone https://github.com/lemmstack/master-craft.git
+cd master-craft
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+
+aiharness analyze examples/agents/code-reviewer.md
+aiharness compare examples/prompts/summarize.md --git-base origin/main
+aiharness graph --repo .
+aiharness ci --base origin/main
+```
+
+Exit status `0` means the command passed, `1` means an analysis or policy gate
+failed, and `2` means the invocation or configuration was invalid.
+
+See the [getting-started guide](docs/getting-started.md) for a first project
+configuration and an end-to-end workflow.
+
+## Documentation
+
+| Page | Use it to |
+|---|---|
+| [Documentation map](docs/README.md) | Choose the shortest path through the guides |
+| [Getting started](docs/getting-started.md) | Install, configure, analyze, compare, and gate a first resource |
+| [Analysis model](docs/analysis-model.md) | Understand layers, scores, validity, direction, verdicts, and suppressions |
+| [Configuration](docs/configuration.md) | Define discovery globs, policies, and exact expectations |
+| [CLI reference](docs/cli-reference.md) | Find every command, option group, output kind, and exit behavior |
+| [Provider support](docs/providers.md) | See which formats are schema-validated and how adapters are selected |
+| [Repository analysis](docs/repository-analysis.md) | Validate reference graphs, progressive disclosure, scripts, and hooks |
+| [Behavioral evaluation](docs/behavioral-evaluation.md) | Create task suites and replay provenance-bound transcripts |
+| [CI and reports](docs/ci-and-reports.md) | Integrate GitHub Actions, GitLab CI, SARIF, Code Quality, and JUnit |
+| [Python integration](docs/python-api.md) | Embed the harness in an orchestrator or add a provider adapter |
+| [Validation and limitations](docs/validation-and-limitations.md) | Interpret the evidence suite and avoid claims it does not support |
+| [Troubleshooting](docs/troubleshooting.md) | Diagnose common configuration, history, encoding, and transcript failures |
+| [Benchmark corpus](benchmarks/README.md) | Maintain mutation and false-positive regression fixtures |
+
+## Supported formats
+
+Adapters pin dated schema snapshots so machine output says which contract was
+applied.
+
+| Adapter | Resource families |
+|---|---|
+| `agents-md` | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONVENTIONS.md`, legacy single-file rules |
+| `agent-skills` | Provider-neutral `SKILL.md` |
+| `claude-code` | `.claude/` skills, agents, commands, rules, settings, and hooks |
+| `cursor` | Cursor `.mdc` project rules |
+| `github-copilot` | Repository instructions, path instructions, and prompt files |
+| `mcp` | `.mcp.json` and `mcp.json` server configuration |
+
+Windsurf rule trees and `.gemini/` Markdown are discovered and linted
+generically, but their provider-specific schemas are not pinned. See the
+[provider matrix](docs/providers.md) for paths, validation depth, and extension
+points.
+
+## Trust boundaries
+
+- Static analysis is deterministic and does not require network access.
+- External links are not fetched.
+- Token counts use the named `chars_div_4_approximation`, not a model tokenizer.
+- The heuristic layer is lexical and is the weakest evidence layer.
+- Behavioral CLI runs replay committed outputs; it never invokes a live model.
+- Correct change attribution requires Git history containing the merge base.
+- Coverage is bounded by the adapters installed in the current environment.
+
+The [validation and limitations guide](docs/validation-and-limitations.md)
+defines which claims each evidence layer can and cannot support.
+
+## Development
+
+```bash
+python -m pip install -c constraints.txt -e ".[dev]"
+ruff check aiharness tests
+python -m pytest
+python -m pip install -c constraints.txt build
+python -m build --wheel
+```
+
+The test configuration enforces at least 90% branch coverage. CI tests Python
+3.10, 3.11, and 3.12, built-wheel installation, deterministic output, mutation
+regressions, hard negatives, change attribution, provider adapters, and report
+exporters.

@@ -1,0 +1,261 @@
+# Behavioral evaluation
+
+[Documentation home](README.md) · [CLI reference](cli-reference.md) ·
+[Validation and limitations](validation-and-limitations.md)
+
+Static analysis measures properties of instruction text. Behavioral evaluation
+compares what a model produced under baseline and candidate instructions on the
+same fixed tasks.
+
+The CLI never calls a live model. It validates and replays a recorded
+transcript, making the comparison network-free and deterministic in CI.
+
+## Workflow
+
+```mermaid
+sequenceDiagram
+    participant O as Orchestrator
+    participant M as Model
+    participant R as Repository
+    participant H as aiharness
+    O->>M: Run fixed tasks with baseline
+    O->>M: Run same tasks with candidate
+    O->>R: Commit provenance-bound outputs
+    H->>R: Read instructions, tasks, transcript
+    H->>H: Replay assertions and paired statistics
+    H-->>O: Verdict, decision, evidence
+```
+
+Use identical model settings, task inputs, sample counts, and collection
+procedure for both variants. Otherwise the instruction revision is not the only
+changed variable.
+
+## Task suite
+
+```json
+{
+  "rubric": "Which output better satisfies the task?",
+  "provenance": {
+    "provider": "example-provider",
+    "model": "example-model-version",
+    "settings": {
+      "temperature": 0.7,
+      "top_p": 1.0
+    },
+    "evaluation_version": "commit-message-suite-1.0.0"
+  },
+  "tasks": [
+    {
+      "id": "bugfix-diff",
+      "input": "Staged diff: fixes an off-by-one pagination error.",
+      "assertions": {
+        "must_contain": ["Scope:"],
+        "must_not_contain": ["TODO"],
+        "max_tokens": 120
+      }
+    }
+  ]
+}
+```
+
+| Field | Required | Meaning |
+|---|:---:|---|
+| `provenance.provider` | ✓ | Model service or recording source |
+| `provenance.model` | ✓ | Exact model/version identity |
+| `provenance.settings` | ✓ | JSON object containing generation settings |
+| `provenance.evaluation_version` | ✓ | Version of the collection and evaluation procedure |
+| `rubric` | — | Semantic tie-break rubric for Python judge integrations |
+| `tasks` | ✓ | Non-empty array |
+| `tasks[].id` | ✓ | Stable task identifier |
+| `tasks[].input` | ✓ | Model input supplied under both instruction revisions |
+| `tasks[].assertions` | — | Exact checks applied to every recorded output |
+
+Assertions use the same effective checks as project expectations:
+`must_contain`, `must_not_contain`, `must_match`, `must_not_match`,
+`required_sections`, `max_tokens`, and `min_score`.
+
+Use unique task IDs and unique task inputs. Keep sample counts equal across
+variants and tasks; paired statistics use matching sample positions and only
+the paired prefix when counts differ.
+
+## Transcript
+
+Each `(variant, task)` pair has one record:
+
+```json
+{
+  "records": [
+    {
+      "task_id": "bugfix-diff",
+      "variant": "baseline",
+      "instructions_sha256": "BASELINE_SHA256",
+      "samples": [
+        "First recorded output",
+        "Second recorded output"
+      ]
+    },
+    {
+      "task_id": "bugfix-diff",
+      "variant": "candidate",
+      "instructions_sha256": "CANDIDATE_SHA256",
+      "samples": [
+        "First recorded output",
+        "Second recorded output"
+      ]
+    }
+  ]
+}
+```
+
+For a single draw, use `"output": "..."` instead of `samples`. Prefer multiple
+samples when making any claim about repeat behavior.
+
+Calculate an instruction digest over the exact UTF-8 bytes:
+
+```bash
+python -c 'import hashlib,pathlib; p=pathlib.Path("baseline.md"); text=p.read_text(encoding="utf-8"); print(hashlib.sha256(text.encode("utf-8")).hexdigest())'
+```
+
+Transcript validation rejects:
+
+- records missing task, variant, digest, or output data;
+- unknown variants or task IDs;
+- duplicate records for the same variant/task input;
+- output recorded against a different instruction digest;
+- a digest assigned to the wrong variant;
+- missing baseline or candidate records;
+- identical baseline and candidate instruction files;
+- non-string or empty sample arrays.
+
+Editing either instruction file invalidates its recordings. Re-record outputs
+instead of updating the digest on stale data.
+
+## Run the replay
+
+```bash
+aiharness behavioral \
+  --baseline baseline.md \
+  --candidate candidate.md \
+  --tasks tasks.json \
+  --transcript transcript.json
+```
+
+Useful options:
+
+```bash
+aiharness behavioral \
+  --baseline baseline.md \
+  --candidate candidate.md \
+  --tasks tasks.json \
+  --transcript transcript.json \
+  --alpha 0.05 \
+  --require-significance \
+  --artifacts audit.json \
+  --json
+```
+
+The audit artifact contains the full baseline/candidate instructions and all
+recorded outputs. Treat it as potentially sensitive and do not publish it
+blindly.
+
+## How each task is decided
+
+```mermaid
+flowchart TD
+    A["Apply all assertions to every sample"] --> B{"Mean pass rates differ?"}
+    B -->|Yes| C["Higher assertion pass rate wins task"]
+    B -->|No| D{"Cached judge supplied by Python caller?"}
+    D -->|No| E["Task ties"]
+    D -->|Yes| F["Debiased two-order judge comparison"]
+```
+
+An individual sample is a statistical pass only when it satisfies every
+assertion. The per-task winner, however, compares the mean fraction of
+assertions satisfied across samples. A Python-supplied judge is used only when
+those mean rates tie; the CLI replay does not instantiate a judge.
+
+## Verdict and decision
+
+| Field | Meaning |
+|---|---|
+| `wins`, `losses`, `ties` | Candidate wins, baseline wins, and ties by task |
+| `verdict` | Raw task tally: `candidate`, `baseline`, or `tie` |
+| `decision_rule` | `win-loss` or `significance` |
+| `decision` | Rule-adjusted result: `candidate`, `baseline`, `tie`, or `inconclusive` |
+| `direction` | CLI mapping: `improved`, `degraded`, `neutral`, or `inconclusive` |
+
+Default `auto` behavior:
+
+| Samples per variant | Effective decision rule |
+|---:|---|
+| 1 | `win-loss`; reports only what happened in those recordings |
+| 2 or more | `significance`; requires paired evidence beyond sampling noise |
+
+`--require-significance` always selects the significance rule. At least six
+discordant pairs are needed before any two-sided exact McNemar result can reach
+`alpha=0.05`, even when all disagreements favor one side.
+
+The command returns `1` only when the final direction is `degraded`. A tie,
+neutral result, or statistically inconclusive result returns `0`.
+
+## Statistical evidence
+
+| Statistic | Purpose |
+|---|---|
+| Baseline/candidate pass rate | Fraction of fully passing paired samples |
+| Effect | Candidate pass rate minus baseline pass rate |
+| Wilson intervals | Pass-rate uncertainty that behaves correctly near 0 and 1 |
+| Exact McNemar test | Uses only discordant paired outcomes |
+| Percentile bootstrap interval | Resamples tasks to estimate the mean paired effect interval |
+| Minimum discordant pairs | Explains whether significance was mathematically reachable |
+
+The bootstrap uses 2,000 iterations and a seed derived from the data, so
+identical inputs produce byte-identical results across runs and hash seeds.
+
+The task is the unit the bootstrap generalizes over. Repeated samples reduce
+within-task uncertainty but do not replace task diversity.
+
+## Python live-collection seam
+
+`run_behavioral_eval()` accepts a caller-supplied function:
+
+```python
+from aiharness.behavioral import TaskCase, run_behavioral_eval
+
+
+def model_fn(instructions: str, task_input: str) -> list[str]:
+    # The caller owns live model invocation, retries, and recording.
+    return invoke_repeatedly(instructions, task_input, samples=5)
+
+
+result = run_behavioral_eval(
+    baseline_instructions=baseline,
+    candidate_instructions=candidate,
+    tasks=[TaskCase(id="case-1", input="...", assertions={"max_tokens": 200})],
+    model_fn=model_fn,
+    provenance={
+        "provider": "example-provider",
+        "model": "exact-model-version",
+        "settings": {"temperature": 0.7},
+        "evaluation_version": "suite-1.0.0"
+    }
+)
+```
+
+An optional `CachedJudge` can break assertion ties. It records provider, model,
+settings, and judge implementation version in its cache key and compares both
+presentation orders; disagreement becomes a tie.
+
+## Interpretation limits
+
+A replay establishes what the recorded model outputs did on the committed tasks
+under the declared settings. It does not establish:
+
+- behavior on a different model, provider version, temperature, or task set;
+- reproducibility of the original provider call;
+- semantic truth of judge rationales;
+- absence of task-selection bias;
+- correlation with real-world downstream success outside the suite.
+
+The confidence interval quantifies sampling variation inside the transcript,
+not external validity.

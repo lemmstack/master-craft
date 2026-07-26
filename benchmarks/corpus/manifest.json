@@ -1,0 +1,78 @@
+{
+  "version": "1.1.0",
+  "description": "Single-defect mutation benchmark: each pair is a clean resource and a copy with exactly one injected defect class. The harness must rank every clean resource above its mutation, and critical defects must force a degraded verdict.",
+  "labeling": "Defects are constructed by design (mutation injection), not human-labeled. Human-agreement and downstream task-performance validation are out of scope; see benchmarks/README.md.",
+  "pairs": [
+    {
+      "clean": "clean/prompt.md",
+      "mutated": "mutated/prompt__placeholder_injection.md",
+      "defect": "placeholder_injection",
+      "critical": true,
+      "path_hint": "prompts/summarize.md"
+    },
+    {
+      "clean": "clean/prompt.md",
+      "mutated": "mutated/prompt__vagueness_rewrite.md",
+      "defect": "vagueness_rewrite",
+      "critical": false,
+      "path_hint": "prompts/summarize.md"
+    },
+    {
+      "clean": "clean/prompt.md",
+      "mutated": "mutated/prompt__hedging_rewrite.md",
+      "defect": "hedging_rewrite",
+      "critical": false,
+      "path_hint": "prompts/summarize.md"
+    },
+    {
+      "clean": "clean/prompt.md",
+      "mutated": "mutated/prompt__filler_injection.md",
+      "defect": "filler_injection",
+      "critical": false,
+      "path_hint": "prompts/summarize.md"
+    },
+    {
+      "clean": "clean/prompt.md",
+      "mutated": "mutated/prompt__redundancy_duplication.md",
+      "defect": "redundancy_duplication",
+      "critical": false,
+      "path_hint": "prompts/summarize.md"
+    },
+    {
+      "clean": "clean/prompt.md",
+      "mutated": "mutated/prompt__runon_sentences.md",
+      "defect": "runon_sentences",
+      "critical": false,
+      "path_hint": "prompts/summarize.md"
+    },
+    {
+      "clean": "clean/agent.md",
+      "mutated": "mutated/agent__frontmatter_removal.md",
+      "defect": "frontmatter_removal",
+      "critical": true,
+      "path_hint": "agents/code-reviewer.md"
+    },
+    {
+      "clean": "clean/agent.md",
+      "mutated": "mutated/agent__contradiction_injection.md",
+      "defect": "contradiction_injection",
+      "critical": false,
+      "path_hint": "agents/code-reviewer.md"
+    },
+    {
+      "clean": "clean/reference.md",
+      "mutated": "mutated/reference__broken_anchor.md",
+      "defect": "broken_anchor",
+      "critical": true,
+      "path_hint": "docs/widget-api.md"
+    },
+    {
+      "clean": "clean/reference.md",
+      "mutated": "mutated/reference__heading_skip.md",
+      "defect": "heading_skip",
+      "critical": false,
+      "path_hint": "docs/widget-api.md"
+    }
+  ]
+}
+

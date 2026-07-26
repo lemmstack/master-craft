@@ -1,0 +1,176 @@
+name: aiharness
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.11"
+      - name: Install pinned ruff
+        run: pip install -c constraints.txt ruff
+      - name: Lint
+        run: |
+          set -o pipefail
+          ruff check aiharness tests 2>&1 | tee ruff.log
+      - name: Upload lint diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ruff-diagnostics
+          path: ruff.log
+          retention-days: 5
+
+  tests:
+    name: Test suite (coverage >= 90%) — py${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install (pinned dev chain)
+        run: pip install -c constraints.txt -e ".[dev]"
+      - name: Run tests with coverage gate
+        run: |
+          set -o pipefail
+          python -m pytest 2>&1 | tee pytest-${{ matrix.python-version }}.log
+      - name: Upload test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pytest-diagnostics-${{ matrix.python-version }}
+          path: pytest-${{ matrix.python-version }}.log
+          retention-days: 5
+
+  wheel-install:
+    name: Built-wheel install smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.11"
+      - name: Build wheel
+        run: |
+          pip install -c constraints.txt build
+          python -m build --wheel
+      - name: Install wheel and smoke-test the CLI
+        run: |
+          pip install dist/*.whl
+          cd /tmp
+          aiharness --version
+          aiharness analyze "$GITHUB_WORKSPACE/examples/agents/code-reviewer.md"
+          aiharness prove "$GITHUB_WORKSPACE/examples/agents/code-reviewer.md" --runs 5
+
+  determinism-proof:
+    name: Determinism proof
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -e .
+      - name: Prove identical results across 10 runs and varying hash seeds
+        run: |
+          for seed in 0 1 42; do
+            PYTHONHASHSEED=$seed aiharness prove examples/agents/code-reviewer.md --runs 10 --json \
+              | python -c "import json,sys; d=json.load(sys.stdin); print(d['hashes'][0]); assert d['deterministic']"
+          done | sort -u | tee proof.txt
+          test "$(wc -l < proof.txt)" = "1" && echo "Cross-seed hashes identical."
+      - name: Prove the behavioral replay is stable across hash seeds
+        run: |
+          for seed in 0 1 42; do
+            PYTHONHASHSEED=$seed aiharness behavioral \
+              --baseline benchmarks/corpus/behavioral/baseline.md \
+              --candidate benchmarks/corpus/behavioral/candidate.md \
+              --tasks benchmarks/corpus/behavioral/tasks.json \
+              --transcript benchmarks/corpus/behavioral/transcript.json --json \
+              | python -c "import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest())"
+          done | sort -u | tee behavioral-proof.txt
+          test "$(wc -l < behavioral-proof.txt)" = "1" \
+            && echo "Behavioral replay, including its bootstrap interval, is seed-independent."
+
+  resource-gate:
+    name: AI resource quality gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Required to publish SARIF to the code scanning UI, which is what
+      # puts findings on the diff instead of in a job log.
+      security-events: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # The harness resolves the merge base itself, but it can only
+          # find one when the history is present. A shallow clone would
+          # make it compare against the branch tip and attribute commits
+          # landed on the base branch to this pull request.
+          fetch-depth: 0
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -e .
+      - name: Evaluate changed AI resources against the branch point
+        run: |
+          git fetch origin "${{ github.base_ref }}"
+          mkdir -p reports
+          aiharness ci --base "origin/${{ github.base_ref }}" \
+            --sarif reports/aiharness.sarif \
+            --code-quality reports/gl-code-quality-report.json \
+            --junit reports/aiharness-junit.xml
+      # Every gate runs before anything that publishes, so a reporting
+      # step cannot decide whether the gates execute at all.
+      - name: Differential repository reference graph
+        run: aiharness graph --base "origin/${{ github.base_ref }}"
+      - name: Behavioral replay (recorded transcript)
+        run: |
+          aiharness behavioral \
+            --baseline benchmarks/corpus/behavioral/baseline.md \
+            --candidate benchmarks/corpus/behavioral/candidate.md \
+            --tasks benchmarks/corpus/behavioral/tasks.json \
+            --transcript benchmarks/corpus/behavioral/transcript.json
+      - name: Machine-readable result
+        if: always()
+        run: |
+          aiharness ci --base "origin/${{ github.base_ref }}" --json \
+            > reports/aiharness.json || true
+      # Best-effort: publishing needs code scanning enabled on the
+      # repository (Advanced Security, when private) and a token allowed
+      # to write security events, which a fork's read-only token is not.
+      # Where that is unavailable the upload reports "Resource not
+      # accessible by integration"; the findings are still in the job log
+      # and the uploaded reports, so this must not fail the gate.
+      - name: Publish findings to code scanning
+        if: always() && hashFiles('reports/aiharness.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@f09c1c0a94de965c15400f5634aa42fac8fb8f88 # v3.27.5
+        with:
+          sarif_file: reports/aiharness.sarif
+          category: aiharness
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: aiharness-reports
+          path: reports/
+          retention-days: 5
+
