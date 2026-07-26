@@ -73,6 +73,7 @@ configuration and an end-to-end workflow.
 | [Repository analysis](docs/repository-analysis.md) | Validate reference graphs, progressive disclosure, scripts, and hooks |
 | [Skill triggering](docs/skill-triggering.md) | Measure whether the right skill loads, and only the right one |
 | [Behavioral evaluation](docs/behavioral-evaluation.md) | Create task suites and replay provenance-bound transcripts |
+| [Collecting transcripts](docs/collecting-transcripts.md) | Record agent runs with a runner and sandbox, then commit them for replay |
 | [CI and reports](docs/ci-and-reports.md) | Integrate GitHub Actions, GitLab CI, SARIF, Code Quality, and JUnit |
 | [Python integration](docs/python-api.md) | Embed the harness in an orchestrator or add a provider adapter |
 | [Validation and limitations](docs/validation-and-limitations.md) | Interpret the evidence suite and avoid claims it does not support |

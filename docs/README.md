@@ -14,6 +14,7 @@ manual for a routine command.
 | Tune score floors or exact requirements | [Configuration](configuration.md) | [CLI reference](cli-reference.md) |
 | Validate references and progressive disclosure | [Repository analysis](repository-analysis.md) | [Analysis model](analysis-model.md) |
 | Check that the right skill actually loads | [Skill triggering](skill-triggering.md) | [Behavioral evaluation](behavioral-evaluation.md) |
+| Record agent runs to replay later | [Collecting transcripts](collecting-transcripts.md) | [Behavioral evaluation](behavioral-evaluation.md) |
 | Compare recorded model behavior | [Behavioral evaluation](behavioral-evaluation.md) | [Validation and limitations](validation-and-limitations.md) |
 | Call the harness from an agent system | [Python integration](python-api.md) | [Provider support](providers.md) |
 | Add support for another AI tool | [Provider support](providers.md) | [Python integration](python-api.md) |
