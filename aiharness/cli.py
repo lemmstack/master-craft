@@ -693,7 +693,7 @@ def _add_report_flags(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_common(parser: argparse.ArgumentParser) -> None:
+def _add_resource_selection(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--type", choices=["agent", "skill", "prompt", "reference", "config"]
     )
@@ -703,6 +703,17 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         help="logical path used for type detection and expectation lookup",
     )
     parser.add_argument("--json", action="store_true", help="emit JSON")
+
+
+def _add_common(parser: argparse.ArgumentParser) -> None:
+    """Options for commands that produce a reportable per-resource result.
+
+    Not used by ``prove``: a determinism proof has no findings, score, or
+    verdict to render as SARIF/Code Quality/JUnit, so accepting those
+    flags there would silently discard them — a footgun worse than an
+    unrecognized-argument error.
+    """
+    _add_resource_selection(parser)
     _add_report_flags(parser)
 
 
@@ -741,7 +752,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prove = sub.add_parser("prove", help="prove analysis determinism")
     p_prove.add_argument("path")
     p_prove.add_argument("--runs", type=int, default=5)
-    _add_common(p_prove)
+    _add_resource_selection(p_prove)
     p_prove.set_defaults(func=_cmd_prove)
 
     p_graph = sub.add_parser(

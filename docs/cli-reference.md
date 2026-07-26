@@ -117,7 +117,9 @@ aiharness prove PATH [--runs N] [--type TYPE] [--json]
 
 `--runs` defaults to `5`. The command returns `1` if more than one digest is
 observed. Configuration, expectations, and interchange report artifacts are not
-part of the determinism proof.
+part of the determinism proof, and `prove` does not accept `--sarif`,
+`--code-quality`, or `--junit` — a proof has no findings or verdict to render
+in those formats, so the flags are rejected rather than silently ignored.
 
 ## `graph`
 
@@ -231,8 +233,8 @@ All commands support versioned JSON.
 | `ci` | `ci` | ✓ | ✓ | ✓ | GitHub summary/annotations |
 | `rules` | `rules` | — | — | — | — |
 
-The parser accepts shared report flags on `prove` for interface compatibility,
-but the proof command does not emit those artifacts. Do not rely on them.
+`prove` rejects `--sarif`/`--code-quality`/`--junit` outright rather than
+accepting and discarding them.
 
 ## JSON envelope
 

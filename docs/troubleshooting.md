@@ -149,7 +149,7 @@ The CLI does not enforce `expires`; API callers must supply `as_of`.
 | JSON parser cannot identify payload | Check `schema_version` and `kind`; use `check_compatible()` |
 | SARIF file exists but code scanning is empty | Upload it with `github/codeql-action/upload-sarif` and grant `security-events: write` |
 | Composite action ran but artifacts disappeared | Add an `upload-artifact` step under `if: always()` |
-| `prove --sarif` creates nothing | `prove` supports JSON only; shared report flags are accepted but not emitted |
+| `prove --sarif` is rejected | `prove` supports `--json` only; a proof has no findings to render in an interchange format |
 | Graph/behavioral report flags rejected | Those commands support JSON, not standard interchange exporters |
 | Report is empty on a passing resource | No reportable finding/policy/check item was produced |
 | Human output and JSON require two files | Run once for human/report artifacts and once with `--json`; preserve the first exit status |
