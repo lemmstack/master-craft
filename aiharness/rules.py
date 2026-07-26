@@ -30,7 +30,11 @@ from __future__ import annotations
 
 from typing import Dict, List
 
-CATALOG_VERSION = "1.0.0"
+# Bumped for the rules added alongside agent, trace, and triggering
+# evaluation. Suppressions and policies are written against these ids, so
+# a consumer needs a version to compare against rather than discovering a
+# new namespace by having a suppression stop matching.
+CATALOG_VERSION = "1.1.0"
 
 #: Rule-id namespaces, each owned by one analysis layer.
 NAMESPACES: Dict[str, dict] = {
@@ -82,6 +86,18 @@ NAMESPACES: Dict[str, dict] = {
         "analysis_type": "repository",
         "pattern": "offload.<area>.<check>",
         "description": "Declared script validation and offloading opportunities",
+    },
+    "trigger": {
+        "owner": "aiharness.triggering",
+        "analysis_type": "repository",
+        "pattern": "trigger.<area>.<check>",
+        "description": "Skill selection risk carried by frontmatter descriptions",
+    },
+    "behavioral": {
+        "owner": "aiharness.report.evaluation",
+        "analysis_type": "behavioral",
+        "pattern": "behavioral.<area>.<check>",
+        "description": "Per-task regressions surfaced from a replayed comparison",
     },
     "critical": {
         "owner": "aiharness.scorecard",
@@ -179,6 +195,16 @@ _FINDING_RULES: Dict[str, tuple] = {
     "repo.link.fragment-missing": ("repository", "error", "fragment matches no heading in the target"),
     "repo.link.source-not-utf8": ("repository", "error", "resource is not valid UTF-8"),
     "repo.encoding.not-utf8": ("repository", "error", "file is not valid UTF-8"),
+    # -- Skill triggering ---------------------------------------------
+    "trigger.description.empty": ("repository", "error", "skill has no description to select on"),
+    "trigger.description.too-short": ("repository", "warning", "description is too short to carry selection signal"),
+    "trigger.description.no-distinguishing-terms": ("repository", "warning", "description contains only common words"),
+    "trigger.description.collision": ("repository", "warning", "two descriptions overlap enough to compete for the same queries"),
+    "trigger.catalog.duplicate-id": ("repository", "error", "two selectable resources share one id, so a recorded selection is ambiguous"),
+    "trigger.selection.missed": ("behavioral", "warning", "a skill that should have fired did not"),
+    "trigger.selection.spurious": ("behavioral", "warning", "a skill fired on a query it should not match"),
+    # -- Behavioral replay --------------------------------------------
+    "behavioral.task.regressed": ("behavioral", "error", "assertion pass rate fell for this task"),
     "repo.graph.cycle": ("repository", "warning", "references form a cycle"),
     "repo.graph.chain-too-deep": ("repository", "warning", "reference chain exceeds the configured depth"),
     "repo.graph.orphan-reference": ("repository", "warning", "reference file is not linked from any resource"),

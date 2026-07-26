@@ -17,6 +17,7 @@ aiharness [--version] COMMAND [OPTIONS]
 | `prove` | One current resource, repeated | Determinism digest |
 | `graph` | Repository | Reference graph, scripts, context footprint |
 | `behavioral` | Fixed tasks and recorded outputs | Paired behavioral result and uncertainty |
+| `trigger` | Repository skill catalog | Selection risk, and precision/recall over recorded selections |
 | `ci` | Git-changed resources | Merge-base-aware per-resource gates |
 | `rules` | Installed harness | Rule and namespace catalog |
 
@@ -172,9 +173,39 @@ aiharness behavioral \
 | `--artifacts PATH` | None | Write instructions plus full result for audit |
 | `--alpha FLOAT` | `0.05` | Significance level |
 | `--require-significance` | False | Require paired statistical significance even for one-sample suites |
+| `--sarif PATH` | None | SARIF 2.1.0 report |
+| `--code-quality PATH` | None | GitLab Code Quality report |
+| `--junit PATH` | None | JUnit XML, one test case per task plus a suite row |
 
-The CLI never calls a model. See [Behavioral evaluation](behavioral-evaluation.md)
-for transcript shape and decision semantics.
+The CLI never calls a model. Version 1 and version 2 (agent trace)
+transcripts are both accepted. See
+[Behavioral evaluation](behavioral-evaluation.md) for transcript shape,
+trace assertions, and decision semantics, and
+[Collecting transcripts](collecting-transcripts.md) for producing one.
+
+## `trigger`
+
+Analyze skill selection risk, and score recorded selections when supplied.
+
+```bash
+aiharness trigger --repo . \
+  [--cases CASES.json --selections SELECTIONS.json] \
+  [--min-f1 FLOAT] \
+  [--collision-threshold FLOAT] \
+  [--json] [--sarif PATH] [--code-quality PATH] [--junit PATH]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--repo` | `.` | Repository root to discover the skill catalog in |
+| `--cases` | None | Labelled queries; requires `--selections` |
+| `--selections` | None | Recorded selections; requires `--cases` |
+| `--min-f1 FLOAT` | None | Fail when scored F1 falls below this floor |
+| `--collision-threshold FLOAT` | `0.6` | Description overlap treated as competing |
+
+The catalog analysis needs no model and always runs. Scoring is optional
+and needs both `--cases` and `--selections`. See
+[Skill triggering](skill-triggering.md).
 
 ## `ci`
 
@@ -229,7 +260,8 @@ All commands support versioned JSON.
 | `check` | `expectations` | ✓ | ✓ | ✓ | — |
 | `prove` | `determinism` | — | — | — | — |
 | `graph` | `graph` | — | — | — | — |
-| `behavioral` | `behavioral` | — | — | — | `--artifacts` audit JSON |
+| `behavioral` | `behavioral` | ✓ | ✓ | ✓ | `--artifacts` audit JSON |
+| `trigger` | `triggering` | ✓ | ✓ | ✓ | — |
 | `ci` | `ci` | ✓ | ✓ | ✓ | GitHub summary/annotations |
 | `rules` | `rules` | — | — | — | — |
 

@@ -28,6 +28,8 @@ flowchart TD
 | Integration fixture | Providers, references, scripts, hooks, and offload analysis work together | Real-world repository prevalence |
 | Metamorphic invariants | Direction and attribution obey properties independent of labels | Semantic quality of the underlying metrics |
 | Behavioral transcript | Recorded task outcomes and within-transcript uncertainty | Other models, tasks, settings, or future reruns |
+| Agent trace fixture | Tool-call, budget, and terminal-state grading over recorded episodes | That any live agent behaves as the fixture does |
+| Triggering corpus | That description collisions are detected and that rewriting them can improve recorded selection | A general selection accuracy rate, or semantic collisions sharing no vocabulary |
 
 ## Automated quality gates
 
@@ -41,10 +43,13 @@ The project CI exercises:
 | Wheel smoke test | Build, clean installation, CLI version, analysis, determinism |
 | Static determinism | Repeated analysis across `PYTHONHASHSEED` 0, 1, and 42 |
 | Behavioral determinism | Identical replay/statistics digest across hash seeds |
+| Agent trace determinism | Identical tool-call grading digest across hash seeds |
 | Resource gate | Changed AI resources against the branch point |
 | Repository graph | Differential full-tree findings |
+| Skill selection risk | Catalog collision and description analysis |
 | Report exporters | SARIF, Code Quality, and JUnit structure |
 | Rule catalog | Emitted concrete IDs and generative namespaces are registered |
+| Replay isolation | No core module imports the collection layer |
 
 Development commands:
 

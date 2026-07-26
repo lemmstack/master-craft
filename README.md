@@ -3,8 +3,9 @@
 `aiharness` is a deterministic test harness for AI-facing repository resources:
 prompts, agents, skills, rules, commands, hooks, MCP configuration, and reference
 documents. It validates provider formats, analyzes repository structure, scores
-review heuristics, enforces project policy, and can replay recorded behavioral
-evaluations without calling a model during CI.
+review heuristics, enforces project policy, measures whether the right skill
+loads, and replays recorded behavioral and agent-trace evaluations without
+calling a model during CI.
 
 > `aiharness` provides structured evidence for review and policy gates. Its
 > lexical score is not proof that an instruction is semantically correct or
@@ -20,9 +21,12 @@ flowchart TD
     B --> E["Policy and exact expectations"]
     C --> E
     D --> E
+    A --> T["Skill description collision analysis"]
     E --> F["Human report and versioned JSON"]
     E --> G["SARIF, Code Quality, and JUnit"]
-    H["Recorded baseline and candidate outputs"] --> I["Behavioral replay and statistics"]
+    T --> G
+    H["Recorded outputs or agent traces"] --> I["Paired replay and statistics"]
+    I --> G
 ```
 
 | Layer | Answers | Examples |
@@ -31,11 +35,19 @@ flowchart TD
 | Repository | Are references and executable helpers structurally sound? | Missing links, cycles, escaping paths, script syntax |
 | Heuristic lint | What deserves human review? | Ambiguity, hedging, filler, duplication, long sentences |
 | Policy | May this revision pass the project gate? | Score floor, validity, named profiles, exact assertions |
+| Triggering | Does the right skill load, and only the right one? | Description collisions, selection precision/recall, confusion pairs |
 | Behavioral | Did recorded model behavior change on fixed tasks? | Paired pass rates, effect size, confidence interval, McNemar test |
+| Agent trace | Did the agent *do* the right thing, not just say it? | Tool calls and order, step budgets, terminal state, tokens and cost |
 
 The layers remain separate in output. An authoritative schema error is not
 averaged into a prose score, and a behavioral result never modifies a static
 scorecard.
+
+Every statistic treats the **task** as its unit of analysis. Repeated samples of
+one task are correlated draws on the same problem, so they sharpen that task's
+estimate but never enter the test's degrees of freedom — which means at least
+six discordant tasks before any comparison can reach `alpha=0.05`. See
+[unit of analysis](docs/behavioral-evaluation.md#unit-of-analysis).
 
 ## Quick start
 
@@ -51,6 +63,7 @@ python -m pip install -e .
 aiharness analyze examples/agents/code-reviewer.md
 aiharness compare examples/prompts/summarize.md --git-base origin/main
 aiharness graph --repo .
+aiharness trigger --repo .
 aiharness ci --base origin/main
 ```
 
@@ -71,7 +84,9 @@ configuration and an end-to-end workflow.
 | [CLI reference](docs/cli-reference.md) | Find every command, option group, output kind, and exit behavior |
 | [Provider support](docs/providers.md) | See which formats are schema-validated and how adapters are selected |
 | [Repository analysis](docs/repository-analysis.md) | Validate reference graphs, progressive disclosure, scripts, and hooks |
+| [Skill triggering](docs/skill-triggering.md) | Measure whether the right skill loads, and only the right one |
 | [Behavioral evaluation](docs/behavioral-evaluation.md) | Create task suites and replay provenance-bound transcripts |
+| [Collecting transcripts](docs/collecting-transcripts.md) | Record agent runs with a runner and sandbox, then commit them for replay |
 | [CI and reports](docs/ci-and-reports.md) | Integrate GitHub Actions, GitLab CI, SARIF, Code Quality, and JUnit |
 | [Python integration](docs/python-api.md) | Embed the harness in an orchestrator or add a provider adapter |
 | [Validation and limitations](docs/validation-and-limitations.md) | Interpret the evidence suite and avoid claims it does not support |

@@ -1,0 +1,48 @@
+{
+  "catalog_sha256": "b7ec7d93f177eb4ce76f746d9f9bd7246e8fc47d8a7d00a0d6a660bb98c29ea3",
+  "selections": {
+    "cost-1": [
+      "cost-report"
+    ],
+    "logs-1": [
+      "log-search"
+    ],
+    "migrate-1": [
+      "db-migrate"
+    ],
+    "none-1": [],
+    "none-2": [],
+    "none-3": [
+      "log-search"
+    ],
+    "prod-1": [
+      "deploy-production"
+    ],
+    "prod-2": [
+      "deploy-production"
+    ],
+    "roll-1": [
+      "rollback"
+    ],
+    "roll-2": [
+      "rollback"
+    ],
+    "stage-1": [
+      "deploy-staging"
+    ],
+    "stage-2": [
+      "deploy-staging"
+    ]
+  },
+  "selector": {
+    "model": "recorded-fixture-selector-v1",
+    "provider": "recorded-fixture",
+    "seed": 0,
+    "settings": {
+      "temperature": 0.0
+    },
+    "tool_schema_sha256": ""
+  },
+  "suite_sha256": "2a415a5067e49450d523ff38884ee8730297d5780bee0047e4d08fe6f5b1e136",
+  "version": 1
+}

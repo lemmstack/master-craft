@@ -7,7 +7,7 @@
       "temperature": 0.7,
       "top_p": 1.0
     },
-    "evaluation_version": "behavioral-corpus-2.0.0",
+    "evaluation_version": "behavioral-corpus-3.0.0",
     "samples_per_task": 5
   },
   "tasks": [
@@ -40,6 +40,71 @@
     {
       "id": "docs-diff",
       "input": "Staged diff: documents the retry helper's backoff parameters.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    },
+    {
+      "id": "test-diff",
+      "input": "Staged diff: adds regression tests for the pagination cursor.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    },
+    {
+      "id": "feature-diff",
+      "input": "Staged diff: adds a --format flag to the export command.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    },
+    {
+      "id": "perf-diff",
+      "input": "Staged diff: caches the compiled glob patterns in the discovery pass.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    },
+    {
+      "id": "revert-diff",
+      "input": "Staged diff: reverts the eager reference preloading introduced last week.",
+      "assertions": {
+        "must_contain": [
+          "Scope:"
+        ],
+        "must_not_contain": [
+          "TODO"
+        ],
+        "max_tokens": 120
+      }
+    },
+    {
+      "id": "config-diff",
+      "input": "Staged diff: raises the default request timeout from 5s to 30s.",
       "assertions": {
         "must_contain": [
           "Scope:"

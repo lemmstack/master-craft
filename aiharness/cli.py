@@ -21,7 +21,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Callable, List, Optional, Tuple
 
 from aiharness import __version__
 from aiharness.determinism import prove_determinism
@@ -29,6 +29,11 @@ from aiharness.expectations import load_config, policy_for_path, spec_for_path
 from aiharness.gitdiff import changed_files, git_show, resolve_comparison_base
 from aiharness.orchestrator import evaluate_change, review_resource, run_expectations
 from aiharness.report import render_code_quality, render_junit, render_sarif
+from aiharness.report.evaluation import (
+    behavioral_gate,
+    reports_from_behavioral,
+    reports_from_triggering,
+)
 from aiharness.report.model import (
     ReportItem,
     ResourceReport,
@@ -37,6 +42,7 @@ from aiharness.report.model import (
 )
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
+from aiharness.triggering import COLLISION_THRESHOLD, DEFAULT_CATALOG_EXCLUDES
 
 OK, GATE_FAILED, USAGE_ERROR = 0, 1, 2
 
@@ -78,12 +84,13 @@ def _cmd_compare(args) -> int:
         baseline_text = Path(args.baseline).read_text(encoding="utf-8")
     else:
         rel = os.path.relpath(os.path.abspath(args.path), os.path.abspath(args.repo))
-        baseline_text = git_show(args.repo, args.git_base, rel)
-        if baseline_text is None:
+        shown = git_show(args.repo, args.git_base, rel)
+        if shown is None:
             print(
                 f"error: {rel!r} not found at ref {args.git_base!r}", file=sys.stderr
             )
             return USAGE_ERROR
+        baseline_text = shown
     spec, policy = _spec_and_policy(args.config, lookup)
     result = evaluate_change(
         baseline_text=baseline_text,
@@ -262,11 +269,12 @@ def _emit_reports(args, resources: List[ResourceReport]) -> None:
     and JUnit for the test widget from a single analysis pass.
     """
     items = all_items(resources)
-    for attribute, renderer, payload in (
+    renderers: List[Tuple[str, Callable[[Any], str], Any]] = [
         ("sarif", render_sarif, items),
         ("code_quality", render_code_quality, items),
         ("junit", render_junit, resources),
-    ):
+    ]
+    for attribute, renderer, payload in renderers:
         destination = getattr(args, attribute, None)
         if not destination:
             continue
@@ -476,12 +484,15 @@ def _cmd_behavioral(args) -> int:
     evaluation deterministic and runnable in CI.
     """
     from aiharness.behavioral import (
-        TaskCase,
         TranscriptError,
+        load_tasks,
+        load_transcript,
         replay_model_fn,
         run_behavioral_eval,
+        suite_digest,
     )
     from aiharness.jsonutil import load_json_file
+    from aiharness.trace import Environment
 
     try:
         suite = load_json_file(args.tasks)
@@ -497,33 +508,58 @@ def _cmd_behavioral(args) -> int:
     if not isinstance(raw_tasks, list) or not raw_tasks:
         print("error: task suite must declare a non-empty 'tasks' array", file=sys.stderr)
         return USAGE_ERROR
-    records = transcript.get("records")
-    if not isinstance(records, list):
-        print("error: transcript must declare a 'records' array", file=sys.stderr)
+    try:
+        records, environment, transcript_version = load_transcript(transcript)
+    except TranscriptError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return USAGE_ERROR
 
     try:
-        tasks = [TaskCase.from_dict(task) for task in raw_tasks]
+        tasks = load_tasks(raw_tasks)
     except (KeyError, TypeError) as exc:
         print(f"error: malformed task definition: {exc}", file=sys.stderr)
         return USAGE_ERROR
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+    rubric = suite.get("rubric", "Which output better satisfies the task?")
+    provenance = suite.get("provenance")
+    declared_suite_sha = suite.get("suite_sha256", "")
+    if declared_suite_sha and isinstance(provenance, dict):
+        computed = suite_digest(tasks, rubric, provenance)
+        if computed != declared_suite_sha:
+            print(
+                "error: the task suite's declared suite_sha256 does not match "
+                "its contents; a task, its order, the rubric, or the "
+                "provenance was edited after recording",
+                file=sys.stderr,
+            )
+            return USAGE_ERROR
 
     baseline_instructions = Path(args.baseline).read_text(encoding="utf-8")
     candidate_instructions = Path(args.candidate).read_text(encoding="utf-8")
     try:
         model_fn = replay_model_fn(
-            records, baseline_instructions, candidate_instructions, tasks
+            records,
+            baseline_instructions,
+            candidate_instructions,
+            tasks,
+            environment=environment,
+            version=transcript_version,
+            suite_sha256=declared_suite_sha,
         )
         result = run_behavioral_eval(
             baseline_instructions=baseline_instructions,
             candidate_instructions=candidate_instructions,
             tasks=tasks,
             model_fn=model_fn,
-            rubric=suite.get("rubric", "Which output better satisfies the task?"),
-            provenance=suite.get("provenance"),
+            rubric=rubric,
+            provenance=provenance,
             artifacts_path=args.artifacts,
             alpha=args.alpha,
             decision_rule="significance" if args.require_significance else "auto",
+            primary_estimand=args.primary_estimand,
         )
     except (TranscriptError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -536,7 +572,36 @@ def _cmd_behavioral(args) -> int:
         "inconclusive": "inconclusive",
     }[result["decision"]]
     result["direction"] = direction
+    decision = behavioral_gate(result)
+    result["gate"] = decision.as_dict()
+    result["transcript_version"] = transcript_version
+    if environment.digest() != Environment().digest():
+        result["environment"] = environment.as_dict()
+    if args.references:
+        # repograph answers whether a reference is *linked*; only a trace
+        # says whether the agent ever opened it. A reference nobody opens
+        # is not progressive disclosure, it is dead weight that still
+        # costs review attention and still drifts.
+        from aiharness.triggering import reference_usage
+
+        from aiharness.behavioral import as_episodes
+
+        result["reference_usage"] = {
+            variant: reference_usage(
+                [
+                    episode
+                    for task in tasks
+                    for episode in as_episodes(model_fn(instructions, task.input))
+                ],
+                list(args.references),
+            )
+            for variant, instructions in (
+                ("baseline", baseline_instructions),
+                ("candidate", candidate_instructions),
+            )
+        }
     statistics = result["statistics"]
+    _emit_reports(args, reports_from_behavioral(result))
     if args.json:
         _print_json(envelope("behavioral", result))
     else:
@@ -556,15 +621,238 @@ def _cmd_behavioral(args) -> int:
             f"{statistics['candidate_pass_rate']:.2f} "
             f"(effect {statistics['effect']:+.2f}, "
             f"{int((1 - statistics['alpha']) * 100)}% CI [{low:+.2f}, {high:+.2f}], "
-            f"McNemar p={statistics['p_value']:.4f}, rule {result['decision_rule']})"
+            f"{statistics['test']} p={statistics['p_value']:.4f}, "
+            f"rule {result['decision_rule']})"
         )
+        graded = result["graded_statistics"]
+        # Worth a line only when the two tests disagree: that means
+        # assertions moved without any task crossing the all-or-nothing
+        # line, which a binary verdict alone would hide entirely.
+        if graded["significant"] != statistics["significant"]:
+            print(
+                f"Graded score: {graded['baseline_pass_rate']:.2f} → "
+                f"{graded['candidate_pass_rate']:.2f} "
+                f"(effect {graded['effect']:+.2f}, Wilcoxon "
+                f"p={graded['p_value']:.4f}"
+                f"{', significant' if graded['significant'] else ''}) — "
+                "partial credit moved where the pass/fail test saw none"
+            )
+        if not statistics["effect_ci_informative"]:
+            print(
+                "Warning: the effect interval is a point estimate, not a "
+                "confidence interval — add tasks to make it informative"
+            )
+        if "environment" in result:
+            print(f"Environment: {environment.describe()}")
         print(f"Evidence: {statistics['note']}")
         for task in result["tasks"]:
             print(
                 f"  {task['task_id']}: {task['winner']} (decided by {task['decided_by']}, "
                 f"assertions {task['baseline_pass_rate']:.2f} → {task['candidate_pass_rate']:.2f})"
             )
-    return GATE_FAILED if direction == "degraded" else OK
+            _print_trace_line(task)
+        print(f"Gate: {decision.status.upper()} — {decision.reason}")
+    # One decision object drives the exit status, the suite row, and
+    # every report format, so they cannot disagree about this run.
+    return decision.exit_code
+
+
+def _cmd_trigger(args) -> int:
+    """Skill selection: static risk always, scored accuracy when recorded.
+
+    The static half needs no model and no network, so it runs on every
+    invocation. The scored half needs recorded selections, which are
+    optional — a repository with no trigger suite still gets the
+    collision analysis, which is the part that catches the most common
+    failure (two skills nobody can tell apart) for free.
+    """
+    from aiharness.triggering import (
+        TriggerCase,
+        analyze_catalog,
+        confusion_pairs,
+        discover_catalog,
+        load_selections,
+        minimum_queries_for,
+        score_selections,
+        trigger_gate,
+    )
+
+    cards = discover_catalog(
+        args.repo,
+        include=tuple(args.include or ()),
+        exclude=tuple(args.exclude) if args.exclude else DEFAULT_CATALOG_EXCLUDES,
+    )
+    findings = analyze_catalog(cards, collision_threshold=args.collision_threshold)
+    payload: dict = {
+        "catalog": [
+            {"id": card.id, "path": card.path, "description": card.description}
+            for card in cards
+        ],
+        "findings": [finding.as_dict() for finding in findings],
+    }
+
+    if bool(args.cases) != bool(args.selections):
+        print(
+            "error: --cases and --selections are used together; scoring "
+            "needs both the labelled queries and what actually fired",
+            file=sys.stderr,
+        )
+        return USAGE_ERROR
+
+    score = None
+    details: List[dict] = []
+    if args.cases:
+        from aiharness.jsonutil import load_json_file
+
+        try:
+            suite = load_json_file(args.cases)
+            recorded = load_json_file(args.selections)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return USAGE_ERROR
+        raw_cases = suite.get("cases") if isinstance(suite, dict) else None
+        if not isinstance(raw_cases, list) or not raw_cases:
+            print(
+                "error: trigger suite must declare a non-empty 'cases' array",
+                file=sys.stderr,
+            )
+            return USAGE_ERROR
+        if not isinstance(recorded, dict):
+            print(
+                "error: selections must be an object mapping case id to skill ids",
+                file=sys.stderr,
+            )
+            return USAGE_ERROR
+        try:
+            cases = [
+                TriggerCase.from_dict(case, index)
+                for index, case in enumerate(raw_cases)
+            ]
+            duplicate_ids = sorted(
+                {case.id for case in cases if [c.id for c in cases].count(case.id) > 1}
+            )
+            if duplicate_ids:
+                raise ValueError(
+                    f"duplicate query id(s) {duplicate_ids}; a recorded "
+                    "selection cannot say which query it belongs to"
+                )
+            selections = load_selections(recorded, cases, cards)
+            score, details = score_selections(cases, selections)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return USAGE_ERROR
+        payload["score"] = score.as_dict()
+        payload["cases"] = details
+        payload["confusions"] = [
+            {"expected": missed, "fired": spurious, "count": count}
+            for missed, spurious, count in confusion_pairs(details)
+        ]
+
+    try:
+        decision = trigger_gate(
+            findings,
+            score,
+            fail_on_severity=args.fail_on_severity,
+            min_f1=args.min_f1,
+            min_exact_match=args.min_exact_match,
+            min_precision=args.min_precision,
+            min_recall=args.min_recall,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+    payload["gate"] = decision.as_dict()
+    if score is not None:
+        # Answers "is this suite anywhere near big enough" before anyone
+        # invests in growing it, which is cheap to act on early and
+        # expensive to discover late.
+        payload["planning"] = {
+            "queries": score.cases,
+            "queries_needed_for_a_10_point_margin": minimum_queries_for(0.10),
+            "queries_needed_for_a_5_point_margin": minimum_queries_for(0.05),
+        }
+
+    # Policy is evaluated before anything renders, so the exit status,
+    # the console, JUnit, SARIF, and Code Quality all describe the same
+    # decision rather than each deriving one.
+    _emit_reports(args, reports_from_triggering(payload))
+
+    if args.json:
+        _print_json(envelope("triggering", payload))
+    else:
+        print(f"Skill catalog: {len(cards)} selectable resource(s)")
+        for finding in findings:
+            location = f" ({finding.path})" if finding.path else ""
+            print(f"[{finding.severity.upper()}] {finding.rule_id}{location} — {finding.message}")
+        if not findings:
+            print("No selection risks found in the catalog.")
+        if score is not None:
+            def _fmt(value):
+                return "undefined" if value is None else f"{value:.2f}"
+
+            print(
+                f"Selection over {score.cases} query(ies): "
+                f"precision {_fmt(score.precision)}, "
+                f"recall {_fmt(score.recall)}, "
+                f"F1 {_fmt(score.f1)}, "
+                f"exact match {score.exact_match_rate:.2f}"
+            )
+            if score.fired_nothing:
+                print(
+                    "  the selector fired nothing, so precision is undefined "
+                    "rather than perfect"
+                )
+            for detail in details:
+                if detail["correct"]:
+                    continue
+                problems = []
+                if detail["missed"]:
+                    problems.append(f"missed {detail['missed']}")
+                if detail["spurious"]:
+                    problems.append(f"fired {detail['spurious']}")
+                print(f"  {detail['id']}: {', '.join(problems)}")
+            for confusion in payload["confusions"]:
+                print(
+                    f"  confusion: {confusion['fired']!r} fired where "
+                    f"{confusion['expected']!r} was expected "
+                    f"(x{confusion['count']})"
+                )
+
+    if not args.json:
+        print(f"Gate: {decision.status.upper()} — {decision.reason}")
+    if not decision.passed:
+        print(decision.reason, file=sys.stderr)
+    return decision.exit_code
+
+
+def _print_trace_line(task: dict) -> None:
+    """Report structural movement under a task, when there is any.
+
+    Silent for single-turn text recordings, where every episode is one
+    step with no tools and the line would carry no information.
+    """
+    trace = task.get("trace")
+    if not trace:
+        return
+    baseline, candidate = trace["baseline"], trace["candidate"]
+    interesting = (
+        baseline["tools_used"]
+        or candidate["tools_used"]
+        or baseline["mean_steps"] > 1
+        or candidate["mean_steps"] > 1
+    )
+    if not interesting:
+        return
+    parts = [
+        f"steps {baseline['mean_steps']:g} → {candidate['mean_steps']:g}",
+        f"tool calls {baseline['mean_tool_calls']:g} → {candidate['mean_tool_calls']:g}",
+    ]
+    if "mean_total_tokens" in candidate and "mean_total_tokens" in baseline:
+        parts.append(
+            f"tokens {baseline['mean_total_tokens']:g} → "
+            f"{candidate['mean_total_tokens']:g}"
+        )
+    print(f"      trace: {', '.join(parts)}")
 
 
 def _graph_against_base(args, cfg, candidate_report, compare) -> int:
@@ -798,8 +1086,121 @@ def build_parser() -> argparse.ArgumentParser:
             "difference is significant; otherwise report inconclusive"
         ),
     )
+    p_behavioral.add_argument(
+        "--references",
+        action="append",
+        metavar="PATH",
+        help=(
+            "report whether the agent actually opened this reference "
+            "(repeatable); a reference nobody reads is dead weight"
+        ),
+    )
+    p_behavioral.add_argument(
+        "--primary-estimand",
+        choices=("task_direction", "mean_task_effect"),
+        default="task_direction",
+        help=(
+            "which question the verdict answers: how many tasks each "
+            "revision won (default), or how far the mean moved"
+        ),
+    )
     p_behavioral.add_argument("--json", action="store_true", help="emit JSON")
+    p_behavioral.add_argument(
+        "--sarif", metavar="PATH", help="write a SARIF 2.1.0 report to PATH"
+    )
+    p_behavioral.add_argument(
+        "--code-quality",
+        metavar="PATH",
+        help="write a GitLab Code Quality report to PATH",
+    )
+    p_behavioral.add_argument(
+        "--junit",
+        metavar="PATH",
+        help="write a JUnit XML report to PATH, one test case per task",
+    )
     p_behavioral.set_defaults(func=_cmd_behavioral)
+
+    p_trigger = sub.add_parser(
+        "trigger",
+        help="analyze skill selection risk and score recorded selections",
+    )
+    p_trigger.add_argument("--repo", default=".", help="repository root")
+    p_trigger.add_argument(
+        "--cases",
+        help="JSON suite of labelled queries; scores recorded selections when given",
+    )
+    p_trigger.add_argument(
+        "--selections",
+        help="JSON map of case id to the skill ids that fired",
+    )
+    p_trigger.add_argument(
+        "--min-f1",
+        type=float,
+        help="fail when the scored F1 falls below this floor",
+    )
+    p_trigger.add_argument(
+        "--min-exact-match",
+        type=float,
+        help=(
+            "fail when the exact-match rate falls below this floor; preferred "
+            "over --min-precision, which is undefined when nothing fires"
+        ),
+    )
+    p_trigger.add_argument(
+        "--min-precision",
+        type=float,
+        help="fail when precision falls below this floor",
+    )
+    p_trigger.add_argument(
+        "--min-recall",
+        type=float,
+        help="fail when recall falls below this floor",
+    )
+    p_trigger.add_argument(
+        "--fail-on-severity",
+        choices=("error", "warning", "info", "never"),
+        default="error",
+        help="catalog finding severity that fails the gate (default: error)",
+    )
+    p_trigger.add_argument(
+        "--include",
+        action="append",
+        metavar="GLOB",
+        help="restrict the catalog to paths matching GLOB (repeatable)",
+    )
+    p_trigger.add_argument(
+        "--exclude",
+        action="append",
+        metavar="GLOB",
+        help=(
+            "drop catalog paths matching GLOB (repeatable); defaults to "
+            f"{list(DEFAULT_CATALOG_EXCLUDES)}"
+        ),
+    )
+    p_trigger.add_argument(
+        "--collision-threshold",
+        type=float,
+        default=COLLISION_THRESHOLD,
+        help=(
+            "description overlap above which two skills are reported as "
+            f"competing (default {COLLISION_THRESHOLD})"
+        ),
+    )
+    p_trigger.add_argument("--json", action="store_true", help="emit JSON")
+    p_trigger.add_argument(
+        "--sarif", metavar="PATH", help="write a SARIF 2.1.0 report to PATH"
+    )
+    p_trigger.add_argument(
+        "--code-quality",
+        metavar="PATH",
+        help="write a GitLab Code Quality report to PATH",
+    )
+    p_trigger.add_argument(
+        "--junit",
+        metavar="PATH",
+        help="write a JUnit XML report to PATH, one test case per query",
+    )
+    p_trigger.set_defaults(func=_cmd_trigger)
 
     p_ci = sub.add_parser("ci", help="evaluate all changed resources vs a base ref")
     p_ci.add_argument("--base", default="origin/main", help="git base ref")
@@ -841,6 +1242,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         return USAGE_ERROR
     try:
         return args.func(args)
+    except BrokenPipeError:
+        # `aiharness behavioral | head` closes stdout mid-report. That is
+        # normal shell usage, not an error, so exit the way a Unix filter
+        # does rather than dumping a traceback.
+        #
+        # Closing at the Python level discards the unflushed buffer, so the
+        # interpreter's own flush at shutdown has nothing left to fail on
+        # and cannot print "Exception ignored" after this is handled. The
+        # usual recipe dup2s devnull over fd 1 instead, which also works
+        # but replaces a descriptor the caller may own.
+        try:
+            sys.stdout.close()
+        except BrokenPipeError:  # pragma: no cover - already unwritable
+            pass
+        return OK
     except FileNotFoundError as exc:
         print(f"error: file not found: {exc.filename or exc}", file=sys.stderr)
         return USAGE_ERROR

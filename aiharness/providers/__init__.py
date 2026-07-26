@@ -42,7 +42,7 @@ provider name so the result never depends on import order.
 from __future__ import annotations
 
 import warnings
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Protocol, Tuple
 
 from aiharness.providers.agent_skills import AgentSkillsAdapter
 from aiharness.providers.agents_md import AgentsMdAdapter
@@ -52,6 +52,28 @@ from aiharness.providers.cursor import CursorAdapter
 from aiharness.providers.mcp import McpAdapter
 
 ENTRY_POINT_GROUP = "aiharness.providers"
+
+
+class ProviderAdapter(Protocol):
+    """What a provider adapter must offer.
+
+    Adapters arrive from three places — the built-in list, a runtime
+    registration, and an entry-point plugin — and were typed as
+    ``object``, which meant a type checker could not see that
+    ``detect``, ``validate``, ``provider``, or ``standard`` exist. This
+    package ships ``py.typed``, so a third party writing an adapter is
+    entitled to a checkable contract rather than a duck-typing
+    convention discovered by reading the built-ins.
+    """
+
+    provider: str
+    standard: str
+
+    def detect(self, path: str, text: str) -> Optional[str]:  # pragma: no cover
+        ...
+
+    def validate(self, path: str, text: str, kind: str) -> Any:  # pragma: no cover
+        ...
 
 
 class _ForwardCompatibleAdapter:
@@ -124,14 +146,14 @@ def reset_adapters() -> None:
     _REGISTERED.clear()
 
 
-def _load_entry_point_adapters() -> List[object]:
+def _load_entry_point_adapters() -> List[ProviderAdapter]:
     global _entry_points_loaded
     if _entry_points_loaded:
         return []
     _entry_points_loaded = True
     from importlib.metadata import entry_points
 
-    discovered = []
+    discovered: List[ProviderAdapter] = []
     try:
         selected = entry_points(group=ENTRY_POINT_GROUP)
     except Exception:  # pragma: no cover - importlib backport differences
@@ -152,19 +174,19 @@ def _load_entry_point_adapters() -> List[object]:
     return discovered
 
 
-def active_adapters() -> List[object]:
+def active_adapters() -> List[ProviderAdapter]:
     """Every adapter that will be consulted, in precedence order."""
     _load_entry_point_adapters()
     return [
         _ForwardCompatibleAdapter(adapter)
         for adapter in [
-            *sorted(_REGISTERED, key=lambda a: a.provider),
+            *sorted(_REGISTERED, key=lambda a: str(getattr(a, "provider", ""))),
             *_BUILTIN_ADAPTERS,
         ]
     ]
 
 
-def get_adapter(path: str, text: str) -> Optional[Tuple[object, str]]:
+def get_adapter(path: str, text: str) -> Optional[Tuple[ProviderAdapter, str]]:
     for adapter in active_adapters():
         kind = adapter.detect(path, text)
         if kind is not None:

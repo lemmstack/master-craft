@@ -26,6 +26,7 @@ flowchart TD
 | `false_positive_corpus/cases.json` | 22 distinct cases across 17 provider/precision categories |
 | `corpus/integration/` | Claude skill, references, validator script, and settings hook |
 | `corpus/behavioral/` | Instruction revisions, task suite, and multi-sample transcript |
+| `corpus/agent/` | Agent revisions and a version 2 trace transcript with tool calls |
 
 ## Mutation suite
 
@@ -73,14 +74,31 @@ false-positive rate.
 
 ## Behavioral fixture
 
-`corpus/behavioral/` contains three tasks with five recorded samples per variant.
-The replay exercises assertion pass rates, Wilson intervals, exact McNemar
-testing, task-level bootstrap intervals, provenance validation, and deterministic
-output across hash seeds.
+`corpus/behavioral/` contains eight tasks with five recorded samples per variant.
+The replay exercises assertion pass rates, exact McNemar testing over tasks,
+task-level bootstrap intervals, provenance validation, and deterministic output
+across hash seeds.
+
+Eight is a floor, not a style choice: the exact two-sided test needs at least
+six discordant tasks to reach `alpha=0.05`, so a smaller fixture could not
+demonstrate the significance path at all. Adding samples to fewer tasks does not
+substitute — see [unit of analysis](../docs/behavioral-evaluation.md#unit-of-analysis).
 
 The recordings show behavior only for those tasks and settings. See
 [Behavioral evaluation](../docs/behavioral-evaluation.md) before adding or
 interpreting a transcript.
+
+## Agent trace fixture
+
+`corpus/agent/` contains eight tasks with five recorded episodes per variant in
+a version 2 transcript. The two revisions differ in whether the agent is told
+to read `references/rollback.md` before acting, so the fixture exercises tool
+assertions, step budgets, terminal states, environment provenance, and usage
+accounting — none of which a text-only transcript can express.
+
+The suite deliberately does *not* assert `no_tool_errors`: the candidate halts
+on a rejected push (recording an errored call) while the baseline force-pushes
+past it (recording none), so that assertion would reward the reckless revision.
 
 ## Extend the mutation corpus
 

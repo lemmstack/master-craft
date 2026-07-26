@@ -180,7 +180,7 @@ class TestTranscriptIntegrity:
     def test_record_without_any_output_is_rejected(self):
         records = records_for()
         del records[0]["output"]
-        with pytest.raises(TranscriptError, match="neither 'output' nor 'samples'"):
+        with pytest.raises(TranscriptError, match="declares none of"):
             replay_model_fn(records, BASELINE, CANDIDATE, TASKS)
 
     def test_record_missing_identifying_keys_is_rejected(self):
@@ -282,7 +282,7 @@ class TestBehavioralCLI:
     def test_malformed_task_is_a_usage_error(self, tmp_path, capsys):
         argv = _suite_files(tmp_path, tasks=[{"input": "missing an id"}])
         assert main(argv) == 2
-        assert "malformed task definition" in capsys.readouterr().err
+        assert "'id' must be a non-empty string" in capsys.readouterr().err
 
     def test_invalid_json_is_a_usage_error(self, tmp_path, capsys):
         argv = _suite_files(tmp_path)
@@ -294,7 +294,7 @@ class TestBehavioralCLI:
         argv = _suite_files(tmp_path)
         (tmp_path / "transcript.json").write_text("{}", encoding="utf-8")
         assert main(argv) == 2
-        assert "'records' array" in capsys.readouterr().err
+        assert "'records'" in capsys.readouterr().err
 
     def test_non_object_suite_is_a_usage_error(self, tmp_path, capsys):
         argv = _suite_files(tmp_path)

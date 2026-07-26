@@ -13,7 +13,7 @@ file and the platform does the rest.
 from __future__ import annotations
 
 import json
-from typing import Dict, Iterable, List
+from typing import Any, Dict, Iterable, List
 
 from aiharness import __version__
 from aiharness.report.model import ReportItem, sort_items
@@ -29,7 +29,7 @@ _LEVELS = {"error": "error", "warning": "warning", "info": "note"}
 
 
 def _rule_descriptor(item: ReportItem) -> dict:
-    descriptor = {
+    descriptor: Dict[str, Any] = {
         "id": item.rule_id,
         "name": item.rule_id,
         "shortDescription": {"text": item.rule_id},
@@ -55,8 +55,8 @@ def _region(item: ReportItem) -> dict:
     return region
 
 
-def _result(item: ReportItem) -> dict:
-    location = {
+def _result(item: ReportItem) -> Dict[str, Any]:
+    location: Dict[str, Any] = {
         "physicalLocation": {
             "artifactLocation": {"uri": item.path, "uriBaseId": "%SRCROOT%"},
         }
@@ -64,7 +64,7 @@ def _result(item: ReportItem) -> dict:
     region = _region(item)
     if region:
         location["physicalLocation"]["region"] = region
-    result = {
+    result: Dict[str, Any] = {
         "ruleId": item.rule_id,
         "level": _LEVELS.get(item.severity, "warning"),
         "message": {"text": item.message},

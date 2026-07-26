@@ -8,11 +8,19 @@ thing is reproducible.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from aiharness.stats import (
     mcnemar_exact,
+    ComparisonStatistics,
+    benjamini_hochberg,
     minimum_discordant_pairs,
+    summarize_paired_graded,
+    summarize_sweep,
+    task_level_outcomes,
+    wilcoxon_signed_rank,
     paired_bootstrap_ci,
     summarize_paired,
     wilson_interval,
@@ -94,15 +102,55 @@ class TestBootstrap:
         assert paired_bootstrap_ci([]) == (0.0, 0.0)
 
 
+class TestTaskLevelOutcomes:
+    def test_samples_collapse_to_one_rate_per_task(self):
+        rates = task_level_outcomes(
+            [[True, False, False, False], [False, False]],
+            [[True, True, True, False], [True, True]],
+        )
+        assert rates == [(0.25, 0.75), (0.0, 1.0)]
+
+    def test_uneven_sample_counts_are_rejected(self):
+        """Truncating to the shorter side discarded draws that were
+        recorded and paid for, and changed which observations the binary
+        and graded paths each analyzed."""
+        with pytest.raises(ValueError, match="same number on both sides"):
+            task_level_outcomes([[True, True, True]], [[False]])
+
+    def test_tasks_without_samples_are_rejected_not_dropped(self):
+        """Dropping the task removed it from the suite silently, so the
+        reported task count no longer matched the suite that ran."""
+        with pytest.raises(ValueError, match="no samples"):
+            task_level_outcomes([[]], [[]])
+
+    def test_mismatched_task_counts_are_rejected(self):
+        with pytest.raises(ValueError):
+            task_level_outcomes([[True]], [[True], [True]])
+
+
 class TestSummarizePaired:
-    def test_clear_improvement_over_many_samples_is_significant(self):
-        baseline = [[False] * 6 for _ in range(4)]
-        candidate = [[True] * 6 for _ in range(4)]
+    def test_clear_improvement_over_enough_tasks_is_significant(self):
+        """Six discordant tasks is the smallest suite that can reach
+        alpha=0.05, because the exact two-sided floor is 2 * 0.5**n."""
+        baseline = [[False] * 6 for _ in range(6)]
+        candidate = [[True] * 6 for _ in range(6)]
         stats = summarize_paired(baseline, candidate)
         assert stats.effect == pytest.approx(1.0)
         assert stats.significant is True
         assert stats.sufficient_evidence is True
         assert stats.p_value < 0.05
+
+    def test_four_tasks_cannot_reach_significance_however_many_samples(self):
+        """Regression guard for the unit-of-analysis bug: 4 tasks with 50
+        consistent samples each is still only 4 discordant tasks, and the
+        exact floor for 4 is 2 * 0.5**4 = 0.125."""
+        baseline = [[False] * 50 for _ in range(4)]
+        candidate = [[True] * 50 for _ in range(4)]
+        stats = summarize_paired(baseline, candidate)
+        assert stats.effect == pytest.approx(1.0)
+        assert stats.p_value == pytest.approx(0.125)
+        assert stats.significant is False
+        assert stats.sufficient_evidence is False
 
     def test_single_sample_per_task_is_reported_as_such(self):
         """The honest answer to a two-draw comparison is that it supports
@@ -113,9 +161,32 @@ class TestSummarizePaired:
         assert "supports no inference" in stats.note
 
     def test_small_suite_is_told_how_much_more_it_needs(self):
-        stats = summarize_paired([[False, False]], [[True, True]])
+        stats = summarize_paired(
+            [[False, False], [False, False]], [[True, True], [True, True]]
+        )
         assert stats.sufficient_evidence is False
         assert "are needed" in stats.note
+        assert "task(s)" in stats.note
+
+    def test_single_task_is_flagged_as_carrying_no_interval(self):
+        """A one-task suite must not present a zero-width bootstrap range
+        as if it were a tight confidence interval."""
+        stats = summarize_paired([[False] * 20], [[True] * 20])
+        assert stats.tasks == 1
+        assert stats.effect_ci_informative is False
+        assert stats.significant is False
+        assert stats.sufficient_evidence is False
+        assert "supports no inference about tasks in general" in stats.note
+        assert stats.interval_method == "wilson_score_within_single_task"
+
+    def test_pass_rates_weight_every_task_equally(self):
+        """A task with more recorded samples must not count for more."""
+        baseline = [[False] * 20, [False] * 2]
+        candidate = [[False] * 20, [True] * 2]
+        stats = summarize_paired(baseline, candidate)
+        # One of two tasks went 0 -> 1, so the mean per-task effect is 0.5
+        # regardless of the 10x sample imbalance between them.
+        assert stats.effect == pytest.approx(0.5)
 
     def test_noise_is_not_reported_as_a_difference(self):
         baseline = [[True, False, True, False] for _ in range(3)]
@@ -133,7 +204,7 @@ class TestSummarizePaired:
 
     def test_regression_is_detected_with_a_negative_effect(self):
         stats = summarize_paired(
-            [[True] * 6 for _ in range(4)], [[False] * 6 for _ in range(4)]
+            [[True] * 6 for _ in range(6)], [[False] * 6 for _ in range(6)]
         )
         assert stats.effect < 0
         assert stats.significant is True
@@ -144,9 +215,18 @@ class TestSummarizePaired:
 
     def test_payload_is_json_safe_and_names_its_methods(self):
         payload = summarize_paired([[True] * 4], [[False] * 4]).as_dict()
-        assert payload["test"] == "mcnemar_exact_paired"
+        # Named for the test that actually runs: the values compared are
+        # per-task pass rates, so this is an exact sign test over task
+        # directions, not McNemar over paired binary outcomes.
+        assert payload["test"] == "exact_sign_test_over_task_directions"
+        assert payload["unit_of_analysis"] == "task"
         assert "wilson" in payload["interval_method"]
         assert isinstance(payload["effect_ci"], list)
+        assert payload["effect_ci_informative"] is False
+        assert set(payload["discordant_tasks"]) == {
+            "baseline_only",
+            "candidate_only",
+        }
 
 
 class TestBehavioralIntegration:
@@ -226,3 +306,196 @@ class TestBehavioralIntegration:
             )
 
         assert content_hash(run()) == content_hash(run())
+
+
+class TestWilcoxonSignedRank:
+    """Validated against hand-computable exact values."""
+
+    def test_all_differences_favouring_one_side_at_n_six(self):
+        # W=0, exact two-sided p = 2 * (1/2**6) = 0.03125
+        statistic, p_value, n = wilcoxon_signed_rank([1, 2, 3, 4, 5, 6])
+        assert statistic == 0
+        assert p_value == pytest.approx(0.03125)
+        assert n == 6
+
+    def test_five_tasks_cannot_reach_alpha(self):
+        # 2 * (1/2**5) = 0.0625 -> above 0.05, same floor as the exact
+        # binary test: six moved tasks is the minimum either way.
+        _statistic, p_value, _n = wilcoxon_signed_rank([1, 2, 3, 4, 5])
+        assert p_value == pytest.approx(0.0625)
+
+    def test_zero_differences_are_dropped(self):
+        """A task where nothing moved carries no directional information,
+        the same reason McNemar discards concordant pairs."""
+        with_zeros = wilcoxon_signed_rank([0, 0, 1, 2, 3, 4, 5, 6])
+        without = wilcoxon_signed_rank([1, 2, 3, 4, 5, 6])
+        assert with_zeros == without
+
+    def test_a_symmetric_split_is_no_evidence(self):
+        _statistic, p_value, _n = wilcoxon_signed_rank([1, -1, 2, -2, 3, -3])
+        assert p_value == 1.0
+
+    def test_tied_magnitudes_share_averaged_ranks(self):
+        _statistic, p_value, n = wilcoxon_signed_rank([1, 1, 1, 1, 1, 1])
+        assert n == 6
+        assert p_value == pytest.approx(0.03125)
+
+    def test_all_zero_differences_yield_no_test(self):
+        statistic, p_value, n = wilcoxon_signed_rank([0, 0, 0])
+        assert (statistic, p_value, n) == (0.0, 1.0, 0)
+
+    def test_empty_input_yields_no_test(self):
+        assert wilcoxon_signed_rank([]) == (0.0, 1.0, 0)
+
+    def test_direction_does_not_change_the_p_value(self):
+        forward = wilcoxon_signed_rank([1, 2, 3, 4, 5, 6])[1]
+        reverse = wilcoxon_signed_rank([-1, -2, -3, -4, -5, -6])[1]
+        assert forward == reverse
+
+
+class TestGradedSummary:
+    def test_partial_credit_is_visible_where_binary_grading_is_blind(self):
+        """The case this exists for: every task improves on assertions but
+        no task crosses the all-or-nothing line, so the binary test sees
+        six concordant pairs and reports nothing."""
+        baseline_scores = [0.4] * 6
+        candidate_scores = [0.8] * 6
+        graded = summarize_paired_graded(baseline_scores, candidate_scores)
+        assert graded.effect == pytest.approx(0.4)
+        assert graded.significant is True
+
+        binary = summarize_paired(
+            [[False] * 5 for _ in range(6)], [[False] * 5 for _ in range(6)]
+        )
+        assert binary.significant is False
+        assert binary.effect == 0.0
+
+    def test_the_test_is_named_in_the_payload(self):
+        payload = summarize_paired_graded([0.1] * 6, [0.9] * 6).as_dict()
+        assert payload["test"] == "wilcoxon_signed_rank_over_tasks"
+        assert payload["unit_of_analysis"] == "task"
+
+    def test_a_single_task_is_flagged_as_carrying_no_interval(self):
+        graded = summarize_paired_graded([0.2], [0.9])
+        assert graded.tasks == 1
+        assert graded.effect_ci_informative is False
+        assert graded.significant is False
+        assert "supports no inference about tasks in general" in graded.note
+
+    def test_no_movement_says_there_is_nothing_to_test(self):
+        graded = summarize_paired_graded([0.5] * 4, [0.5] * 4)
+        assert graded.significant is False
+        assert "nothing to test" in graded.note
+
+    def test_too_few_moved_tasks_is_reported_as_such(self):
+        graded = summarize_paired_graded([0.1] * 3, [0.9] * 3)
+        assert graded.sufficient_evidence is False
+        assert "are needed" in graded.note
+
+    def test_regression_produces_a_negative_effect(self):
+        graded = summarize_paired_graded([0.9] * 6, [0.2] * 6)
+        assert graded.effect < 0
+        assert graded.significant is True
+
+    def test_improved_and_degraded_task_counts_are_reported(self):
+        graded = summarize_paired_graded([0.5, 0.5], [0.9, 0.1])
+        assert graded.discordant_candidate == 1
+        assert graded.discordant_baseline == 1
+
+    def test_mismatched_task_counts_are_rejected(self):
+        with pytest.raises(ValueError, match="same tasks"):
+            summarize_paired_graded([0.1], [0.1, 0.2])
+
+    def test_empty_input_does_not_divide_by_zero(self):
+        graded = summarize_paired_graded([], [])
+        assert graded.tasks == 0
+        assert "no paired tasks" in graded.note
+
+
+class TestMultiplicityControl:
+    def test_uncorrected_testing_manufactures_winners(self):
+        """Twenty resources swept, one real effect and two borderline
+        nulls. Read individually all three clear 0.05; under FDR control
+        only the real one survives."""
+        p_values = [0.001, 0.04, 0.045] + [0.5] * 17
+        uncorrected = sum(1 for value in p_values if value <= 0.05)
+        survivors = benjamini_hochberg(p_values, alpha=0.05)
+        assert uncorrected == 3
+        assert survivors[0] is True
+        assert sum(survivors) == 1
+
+    def test_a_single_strong_result_survives_among_noise(self):
+        survivors = benjamini_hochberg([0.0001] + [0.6] * 9)
+        assert survivors == [True] + [False] * 9
+
+    def test_nothing_survives_when_everything_is_noise(self):
+        assert not any(benjamini_hochberg([0.5] * 10))
+
+    def test_order_of_input_is_preserved(self):
+        survivors = benjamini_hochberg([0.9, 0.0001, 0.9])
+        assert survivors == [False, True, False]
+
+    def test_empty_input_is_empty_output(self):
+        assert benjamini_hochberg([]) == []
+
+    def test_bh_is_less_conservative_than_bonferroni(self):
+        """On a large catalog, family-wise control rejects nothing; FDR is
+        the right error rate for deciding what to look at next."""
+        p_values = [0.001, 0.002, 0.003, 0.004, 0.005]
+        bh = sum(benjamini_hochberg(p_values, alpha=0.05))
+        bonferroni = sum(1 for p in p_values if p <= 0.05 / len(p_values))
+        assert bh >= bonferroni
+
+
+class TestSweepSummary:
+    def _stats(self, effect, p_value, significant):
+        return ComparisonStatistics(
+            tasks=8,
+            samples_per_variant=5,
+            baseline_rate=0.5,
+            candidate_rate=0.5 + effect,
+            effect=effect,
+            effect_ci=(0.0, 0.0),
+            baseline_ci=(0.0, 1.0),
+            candidate_ci=(0.0, 1.0),
+            discordant_baseline=0,
+            discordant_candidate=8,
+            p_value=p_value,
+            alpha=0.05,
+            significant=significant,
+            sufficient_evidence=True,
+            note="",
+        )
+
+    def test_both_verdicts_are_reported(self):
+        """Showing the pair makes the cost of the sweep visible instead of
+        silently changing an answer the reader already saw."""
+        results = summarize_sweep(
+            [
+                ("skill-a", self._stats(0.4, 0.001, True)),
+                ("skill-b", self._stats(0.1, 0.049, True)),
+            ]
+        )
+        by_name = {result.name: result for result in results}
+        assert by_name["skill-a"].significant_adjusted is True
+        assert by_name["skill-b"].significant_alone is True
+
+    def test_a_comparison_not_significant_alone_never_becomes_significant(self):
+        results = summarize_sweep([("x", self._stats(0.4, 0.001, False))])
+        assert results[0].significant_adjusted is False
+
+    def test_input_order_is_preserved(self):
+        results = summarize_sweep(
+            [
+                ("first", self._stats(0.1, 0.5, False)),
+                ("second", self._stats(0.4, 0.001, True)),
+            ]
+        )
+        assert [result.name for result in results] == ["first", "second"]
+
+    def test_empty_sweep_is_empty(self):
+        assert summarize_sweep([]) == []
+
+    def test_payload_is_json_safe(self):
+        result = summarize_sweep([("x", self._stats(0.4, 0.001, True))])[0]
+        assert json.loads(json.dumps(result.as_dict()))["name"] == "x"

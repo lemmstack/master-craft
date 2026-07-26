@@ -130,7 +130,7 @@ class CachedJudge:
             }
         )
         entry = self._cache.get(key)
-        if self._valid_entry(entry):
+        if entry is not None and self._valid_entry(entry):
             return JudgeDecision(winner=entry["winner"], rationale=entry["rationale"])
         decision = self._judge(baseline, candidate, rubric)
         self._cache[key] = {

@@ -6,6 +6,8 @@ contradiction similarity and numeric-padding-resistant redundancy.
 """
 from __future__ import annotations
 
+from typing import Any, Dict
+
 import re
 
 
@@ -73,8 +75,8 @@ def apply_metric_calibration() -> None:
         )
         return result
 
-    contradiction.metric_id = "robustness.contradictions"
-    contradiction.metric_name = "Contradictory rules"
+    contradiction.metric_id = "robustness.contradictions"  # type: ignore[attr-defined]
+    contradiction.metric_name = "Contradictory rules"  # type: ignore[attr-defined]
 
     def redundancy(resource):
         weight = {
@@ -126,12 +128,12 @@ def apply_metric_calibration() -> None:
             },
         )
 
-    redundancy.metric_id = "efficiency.redundancy"
-    redundancy.metric_name = "Redundancy"
+    redundancy.metric_id = "efficiency.redundancy"  # type: ignore[attr-defined]
+    redundancy.metric_name = "Redundancy"  # type: ignore[attr-defined]
 
-    replacements = {
-        contradiction.metric_id: contradiction,
-        redundancy.metric_id: redundancy,
+    replacements: Dict[str, Any] = {
+        contradiction.metric_id: contradiction,  # type: ignore[attr-defined]
+        redundancy.metric_id: redundancy,  # type: ignore[attr-defined]
     }
     metrics.ALL_ANALYZERS[:] = [
         replacements.get(analyzer.metric_id, analyzer)

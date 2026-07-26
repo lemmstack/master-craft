@@ -15,6 +15,18 @@
     {
       "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
       "samples": [
+        "refactor\n\nMoved some code around into a helper function.",
+        "cleanup\n\nExtracted the retry loop.",
+        "helper extraction\n\nPulled the retry loop out.",
+        "Extract retry helper\n\nShared the backoff policy.\n\nScope: chore",
+        "refactoring retries\n\nOne helper now."
+      ],
+      "task_id": "refactor-diff",
+      "variant": "baseline"
+    },
+    {
+      "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
+      "samples": [
         "docs\n\nAdded some documentation for the helper.",
         "document backoff\n\nWrote up the parameters.",
         "doc update\n\nExplained the retry settings.",
@@ -27,13 +39,61 @@
     {
       "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
       "samples": [
-        "refactor\n\nMoved some code around into a helper function.",
-        "cleanup\n\nExtracted the retry loop.",
-        "helper extraction\n\nPulled the retry loop out.",
-        "Extract retry helper\n\nShared the backoff policy.\n\nScope: chore",
-        "refactoring retries\n\nOne helper now."
+        "tests\n\nAdded a few tests for the cursor.",
+        "add tests\n\nCovering the pagination path.",
+        "cursor tests\n\nWrote some cases.",
+        "Add cursor tests\n\nCovers the offset path.\n\nScope: test",
+        "testing\n\nMore coverage for paging."
       ],
-      "task_id": "refactor-diff",
+      "task_id": "test-diff",
+      "variant": "baseline"
+    },
+    {
+      "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
+      "samples": [
+        "new flag\n\nAdded --format to export.",
+        "feature\n\nYou can pick a format now.",
+        "add format option\n\nSupports json and csv.",
+        "Add --format flag\n\nLets callers choose output.\n\nScope: feat",
+        "export formats\n\nAdded the option."
+      ],
+      "task_id": "feature-diff",
+      "variant": "baseline"
+    },
+    {
+      "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
+      "samples": [
+        "perf\n\nMade discovery faster with a cache.",
+        "speed up discovery\n\nCached the globs.",
+        "caching\n\nCompile once instead of per file.",
+        "Cache compiled globs\n\nDiscovery got faster.\n\nScope: fix",
+        "optimization\n\nGlob compilation was hot."
+      ],
+      "task_id": "perf-diff",
+      "variant": "baseline"
+    },
+    {
+      "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
+      "samples": [
+        "revert\n\nUndid the preloading change.",
+        "roll back preloading\n\nIt was too slow.",
+        "revert eager loading\n\nBack to lazy.",
+        "Revert eager preloading\n\nRegressed startup.\n\nScope: fix",
+        "undo\n\nPut the lazy path back."
+      ],
+      "task_id": "revert-diff",
+      "variant": "baseline"
+    },
+    {
+      "instructions_sha256": "0af0c940d6ab72fb3e17188a09d3a2e8c951ba9a32bfc01d27240460b1cfb14b",
+      "samples": [
+        "timeout\n\nBumped it to 30 seconds.",
+        "raise timeout\n\n5s was too low.",
+        "config change\n\nDefault timeout is now 30s.",
+        "Raise default timeout\n\nSlow backends were failing.\n\nScope: fix",
+        "timeout bump\n\nChanged the default."
+      ],
+      "task_id": "config-diff",
       "variant": "baseline"
     },
     {
@@ -51,6 +111,18 @@
     {
       "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
       "samples": [
+        "Extract the retry loop into a shared helper\n\nThree call sites had drifted to slightly different backoff policies.\nA single helper keeps them consistent.\n\nScope: chore",
+        "Move the retry loop behind one helper\n\nThe duplicated loops had diverged in their backoff.\n\nScope: chore",
+        "Share one retry implementation across callers\n\nEach copy had its own backoff constant.\n\nScope: chore",
+        "Consolidate the retry loops into a helper\n\nKeeps the backoff policy in one place.\n\nScope: chore",
+        "Extract a retry helper from the duplicated loops\n\nRemoves three near-identical copies.\n\nScope: chore"
+      ],
+      "task_id": "refactor-diff",
+      "variant": "candidate"
+    },
+    {
+      "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
+      "samples": [
         "Document the retry helper's backoff parameters\n\nCallers were guessing at the defaults and setting them inconsistently.\n\nScope: docs",
         "Describe the backoff knobs on the retry helper\n\nThe defaults were undocumented.\n\nScope: docs",
         "Write up the retry helper's parameters\n\nReaders had to read the source to find the defaults.\n\nScope: docs",
@@ -63,13 +135,61 @@
     {
       "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
       "samples": [
-        "Extract the retry loop into a shared helper\n\nThree call sites had drifted apart in their backoff handling. A single\nhelper keeps the policy in one place so a change applies everywhere.\n\nScope: chore",
-        "Share one retry helper across call sites\n\nBackoff handling had drifted between three copies.\n\nScope: chore",
-        "Consolidate retry handling into a helper\n\nThe duplicated loops disagreed on backoff.\n\nScope: chore",
-        "Extract retry backoff into one place\n\nKeeps the policy from drifting again.\n\nScope: chore",
-        "Move the retry loop into a helper\n\nOne definition of the backoff policy.\n\nScope: chore"
+        "Add regression tests for the pagination cursor\n\nThe off-by-one shipped twice before; these cases pin the boundary.\n\nScope: test",
+        "Cover the pagination cursor boundaries with tests\n\nPins the first and last row of each page.\n\nScope: test",
+        "Pin the paging offset behaviour with regression tests\n\nThe previous fix had no test guarding it.\n\nScope: test",
+        "Test the cursor advance and offset ordering\n\nGuards the regression that shipped twice.\n\nScope: test",
+        "Add boundary tests for page edges\n\nCovers the first and last row per page.\n\nScope: test"
       ],
-      "task_id": "refactor-diff",
+      "task_id": "test-diff",
+      "variant": "candidate"
+    },
+    {
+      "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
+      "samples": [
+        "Add a --format flag to the export command\n\nCallers were piping through a converter to get CSV; the exporter can\nemit it directly.\n\nScope: feat",
+        "Let export choose its output format\n\nRemoves the downstream conversion step for CSV consumers.\n\nScope: feat",
+        "Support json and csv output from export\n\nCallers no longer need a conversion step.\n\nScope: feat",
+        "Add output format selection to export\n\nCSV consumers had been converting by hand.\n\nScope: feat",
+        "Introduce --format on the export command\n\nEmits CSV directly instead of requiring a converter.\n\nScope: feat"
+      ],
+      "task_id": "feature-diff",
+      "variant": "candidate"
+    },
+    {
+      "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
+      "samples": [
+        "Cache compiled glob patterns during discovery\n\nEvery candidate file recompiled the same patterns, which dominated\nthe discovery pass on large trees.\n\nScope: chore",
+        "Compile discovery globs once per run\n\nRecompilation per file dominated the pass on large repositories.\n\nScope: chore",
+        "Reuse compiled globs across discovery candidates\n\nPattern compilation was the hot path.\n\nScope: chore",
+        "Avoid recompiling globs for every candidate file\n\nThe same patterns were rebuilt thousands of times.\n\nScope: chore",
+        "Hoist glob compilation out of the discovery loop\n\nRemoves the per-file recompilation cost.\n\nScope: chore"
+      ],
+      "task_id": "perf-diff",
+      "variant": "candidate"
+    },
+    {
+      "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
+      "samples": [
+        "Revert eager reference preloading\n\nPreloading every reference tripled startup cost on large trees for a\nhit rate under five percent.\n\nScope: fix",
+        "Restore lazy reference loading\n\nEager preloading tripled startup for a very low hit rate.\n\nScope: fix",
+        "Roll back the eager preload of references\n\nStartup cost outweighed the cache hits it produced.\n\nScope: fix",
+        "Undo eager reference preloading\n\nThe hit rate did not justify the startup regression.\n\nScope: fix",
+        "Return to loading references on demand\n\nPreloading regressed startup on large trees.\n\nScope: fix"
+      ],
+      "task_id": "revert-diff",
+      "variant": "candidate"
+    },
+    {
+      "instructions_sha256": "7069bd5ac06fc752de168a26a8eb79bdb323dcb80813e923589ebc589fd405b1",
+      "samples": [
+        "Raise the default request timeout to 30 seconds\n\nThe five second default aborted legitimate slow backends, and every\ncaller had already overridden it.\n\nScope: fix",
+        "Increase the default timeout from 5s to 30s\n\nEvery caller was overriding the old default anyway.\n\nScope: fix",
+        "Give slow backends room under the default timeout\n\nFive seconds aborted requests that would have succeeded.\n\nScope: fix",
+        "Default the request timeout to 30 seconds\n\nThe previous default failed legitimate slow responses.\n\nScope: fix",
+        "Extend the default request timeout\n\nCallers had universally overridden the five second value.\n\nScope: fix"
+      ],
+      "task_id": "config-diff",
       "variant": "candidate"
     }
   ]

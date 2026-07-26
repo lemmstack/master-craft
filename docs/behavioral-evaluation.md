@@ -30,6 +30,111 @@ Use identical model settings, task inputs, sample counts, and collection
 procedure for both variants. Otherwise the instruction revision is not the only
 changed variable.
 
+## Traces and transcript versions
+
+A prompt's whole observable behavior is its output, so one string grades it.
+An agent's is not: the same final sentence can come from reading the right
+reference or from guessing, from one tool call or from nine, from a clean
+finish or from a step cap. Version 2 transcripts record that structure.
+
+| Version | Recording form | Shape |
+|---:|---|---|
+| 1 | `output` (one draw) or `samples` (repeated draws) | strings |
+| 2 | `episodes` | steps, tool calls, terminal state, usage |
+
+Version 1 transcripts keep replaying unchanged. A recorded string is lifted
+into an episode with one assistant step and no tool calls, so both versions
+flow through one grading path and text assertions keep working on agent
+traces by running against `final_output`.
+
+```json
+{
+  "version": 2,
+  "environment": {
+    "model": "example-model-version",
+    "tools": ["Bash", "Edit", "Read"],
+    "tool_schema_digest": "…",
+    "sandbox": "python:3.11-slim@sha256:…",
+    "settings": {"temperature": 0.2}
+  },
+  "records": [
+    {
+      "task_id": "release-1.4.0",
+      "variant": "candidate",
+      "instructions_sha256": "…",
+      "environment_sha256": "…",
+      "episodes": [
+        {
+          "steps": [
+            {
+              "role": "assistant",
+              "content": "Reading the rollback path first.",
+              "tool_calls": [
+                {"name": "Read", "arguments": {"path": "references/rollback.md"}}
+              ]
+            }
+          ],
+          "final_output": "Released 1.4.0.",
+          "terminal": "complete",
+          "usage": {"input_tokens": 1500, "output_tokens": 340, "cost_usd": 0.013}
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Environment provenance
+
+Instructions are not the only thing that moves an agent's behavior. Adding a
+tool, widening a tool's schema, or changing the sandbox image can move results
+with the prompt byte-identical. A record that declares `environment_sha256`
+must match the environment being replayed into, or the replay is refused —
+otherwise the comparison would credit the prompt for an environment change.
+
+Records without the field are not blocked, so committed v1 suites keep working.
+
+## Trace assertions
+
+Text assertions apply to `final_output`. These apply to the episode itself and
+may be mixed with text assertions in one task.
+
+| Assertion | Answers |
+|---|---|
+| `tool_called` / `tool_not_called` | Was this tool used at all? |
+| `tool_called_with` | Was it called with these arguments? (substring match) |
+| `tool_call_order` | Did these calls happen in this order? (subsequence) |
+| `max_steps` / `max_tool_calls` | Did it stay inside its budget? |
+| `terminal` | Did it finish, or hit a cap or an error? |
+| `no_tool_errors` | Did every tool call succeed? |
+| `files_written` | Did it write the file it was supposed to? |
+| `max_total_tokens` / `max_cost_usd` / `max_latency_ms` | Did it stay affordable? |
+
+Budget assertions are **skipped, and skipped is not passing**. A check reports
+`pass`, `fail`, or `skipped`, and a required check that could not be evaluated
+fails the gate: the run never demonstrated the property, and a merge gate that
+shrugs at missing evidence is not a gate.
+
+Presence is tracked per usage field, so a runner reporting latency and no token
+counts leaves a token budget unverified rather than grading it against a
+fabricated zero. Skipped checks leave the score denominator too — two of five
+assertions evaluated and both passing is 2 of 2, not 2 of 5 — and
+`measurement_coverage()` reports what was actually evaluated, since a clean run
+and an unmetered one otherwise produce the same rate.
+
+This is the one behavior change here that an existing suite can notice. A
+budget that used to report PASS on absent telemetry now fails; declare the
+check optional if you mean to accept the absence.
+
+Unknown assertion keys are rejected when the task suite loads. A silently
+ignored assertion in a merge gate is a gate that passes everything.
+
+> Choose assertions for what you actually want rewarded. In the agent fixture,
+> the candidate halts on a rejected push — recording an errored tool call —
+> while the baseline force-pushes past it and records none. Asserting
+> `no_tool_errors` there would score the reckless revision higher. Error
+> handling is reported in the trace summary instead.
+
 ## Task suite
 
 ```json
@@ -192,25 +297,136 @@ Default `auto` behavior:
 | 2 or more | `significance`; requires paired evidence beyond sampling noise |
 
 `--require-significance` always selects the significance rule. At least six
-discordant pairs are needed before any two-sided exact McNemar result can reach
-`alpha=0.05`, even when all disagreements favor one side.
+discordant **tasks** are needed before any two-sided exact sign-test result can
+reach `alpha=0.05`, even when every disagreement favors one side.
 
 The command returns `1` only when the final direction is `degraded`. A tie,
 neutral result, or statistically inconclusive result returns `0`.
+
+## Unit of analysis
+
+The task is the unit every statistic here generalizes over. Repeated samples of
+one task are correlated draws on the same problem, not independent trials, so
+each task is aggregated to a single pass rate *before* the paired test runs.
+
+This matters because the alternative silently inflates evidence. A three-task
+suite with five consistent samples each has fifteen sample-level discordant
+pairs, which an uncorrected exact test scores at `p=6e-5` — while the strongest
+claim three tasks can support is `2 * 0.5**3 = 0.25`.
+
+| Adding | Sharpens | Moves significance threshold |
+|---|---|:---:|
+| More samples per task | That task's own pass-rate estimate | No |
+| More tasks | The estimate of performance on tasks like these | Yes |
+
+Two guards follow from this:
+
+- a suite with fewer than two tasks reports `effect_ci_informative: false`, and
+  its effect interval is a point estimate rather than a confidence interval;
+- a suite where every task moved by the same amount reports it too: that
+  interval is exact and zero-width, which is not the same as precise;
+- `sufficient_evidence` requires both enough discordant tasks to reach `alpha`
+  and at least two tasks.
+
+**Families, not task ids.** Tasks that are variations on one underlying
+problem declare a shared `family_id`, and the harness counts families as the
+independent unit. Eight paraphrases of one scenario are eight recordings but
+one observation; counting them as eight is how a suite reaches the
+six-discordant-task floor entirely on clones. Two tasks with identical inputs
+must declare a shared family or the suite is rejected.
+
+## Which question the verdict answers
+
+Two reasonable questions can be asked of the same recordings, and they can
+point in opposite directions:
+
+| Estimand | Question | Test |
+|---|---|---|
+| `task_direction` (default) | On how many tasks did each revision do better? | Exact sign test over task directions |
+| `mean_task_effect` | By how far did the mean per-task score move? | Paired sign-flip permutation |
+
+Nine tasks improving by 0.1 while one collapses by 1.0 favours the candidate
+9:1 on task count and moves the mean *down*. Both readings are defensible; a
+verdict that took its p-value from one and its direction from the other is not.
+
+`--primary-estimand` names the one that decides, and the reported `p_value`,
+`effect`, `direction`, and `significant` all come from that one. Both are
+always computed and both appear under `estimands`, because when they disagree
+that disagreement is the finding — it means a change helped broadly and hurt
+badly somewhere specific, which is worth seeing rather than resolving behind
+the reader's back.
 
 ## Statistical evidence
 
 | Statistic | Purpose |
 |---|---|
-| Baseline/candidate pass rate | Fraction of fully passing paired samples |
+| Baseline/candidate pass rate | Mean of per-task pass rates, weighting every task equally |
 | Effect | Candidate pass rate minus baseline pass rate |
-| Wilson intervals | Pass-rate uncertainty that behaves correctly near 0 and 1 |
-| Exact McNemar test | Uses only discordant paired outcomes |
+| Exact sign test over task directions | Uses only discordant tasks |
+| Paired permutation test | Reference distribution for the *mean*, under arbitrary sign assignment |
+| Wilcoxon signed-rank | Graded scores; exact by dynamic programming to 200 tasks, tie-corrected above |
 | Percentile bootstrap interval | Resamples tasks to estimate the mean paired effect interval |
-| Minimum discordant pairs | Explains whether significance was mathematically reachable |
+| Wilson interval | Within-task sampling uncertainty; used only for a single-task suite |
+| Minimum discordant tasks | Explains whether significance was mathematically reachable |
+
+`--alpha` computes the real normal quantile for whatever level you pass, and
+values outside `(0, 1)` are rejected rather than silently replaced.
+
+Sample counts must match between revisions. Truncating to the shorter side
+discarded recordings that were paid for and made the binary and graded paths
+analyze different observations; the reported `samples_per_variant` is the
+suite's floor, with `samples_per_task` giving the full picture.
 
 The bootstrap uses 2,000 iterations and a seed derived from the data, so
 identical inputs produce byte-identical results across runs and hash seeds.
+
+## Graded scores
+
+Binary grading discards most of what a trajectory evaluation measures. A task
+that goes from 2 of 5 assertions to 4 of 5 improved — but "did every assertion
+pass" is false on both sides, so the exact test sees a concordant pair and the
+improvement disappears.
+
+Every run therefore reports `graded_statistics` alongside `statistics`:
+
+| Payload | Test | Sees |
+|---|---|---|
+| `statistics` | Exact sign test over task directions | Whether each task passed *everything* |
+| `graded_statistics` | Wilcoxon signed-rank over tasks | How far each task's score moved |
+
+The binary test decides the verdict, so the gate stays stable. The graded test
+is reported as additional evidence, and **a disagreement between them is
+itself informative**: it means assertion scores moved without any task crossing
+the all-or-nothing line. The CLI prints the graded line only in that case.
+
+Both use the task as their unit of analysis, and both need six moved tasks
+before any result can reach `alpha=0.05`.
+
+## Sweeps over many resources
+
+> **Python-only.** `summarize_sweep` has no CLI surface: a sweep spans several
+> comparisons, and the command line evaluates one at a time. An orchestrator
+> that runs many calls it directly. It is listed here as a library capability,
+> not a shipped command.
+
+Evaluating fifty skills and reporting every one that clears `p <= 0.05`
+manufactures false winners by construction: at fifty tests, two or three
+spurious "improvements" is the *expected* outcome under a null where nothing
+changed.
+
+`summarize_sweep(comparisons)` applies Benjamini-Hochberg FDR control across a
+set of comparisons and reports both verdicts per resource:
+
+| Field | Meaning |
+|---|---|
+| `significant_alone` | What the comparison would claim in isolation |
+| `significant_adjusted` | What survives once the size of the sweep is counted |
+
+Both are reported so the cost of the sweep is visible, rather than silently
+changing an answer the reader already saw. FDR is the right error rate here —
+controlling the family-wise error rate on a large catalog would reject nothing
+at all. A comparison that was not significant alone never becomes significant
+after adjustment.
 
 The task is the unit the bootstrap generalizes over. Repeated samples reduce
 within-task uncertainty but do not replace task diversity.
@@ -259,3 +475,26 @@ under the declared settings. It does not establish:
 
 The confidence interval quantifies sampling variation inside the transcript,
 not external validity.
+
+## What is reachable from where
+
+The harness ships three surfaces, and not every capability is on all of them.
+Anything listed as Python-only is a library seam an orchestrator calls, not a
+command — saying so is more useful than implying a `--flag` exists.
+
+| Capability | CLI | Python |
+|---|:---:|:---:|
+| Replay a transcript and gate on it | `aiharness behavioral` | `run_behavioral_eval` |
+| Choose the deciding estimand | `--primary-estimand` | `primary_estimand=` |
+| Report which references the agent opened | `--references` | `reference_usage` |
+| Skill selection risk and floors | `aiharness trigger` | `analyze_catalog`, `trigger_gate` |
+| Query sample-size planning | in the `trigger` payload | `minimum_queries_for` |
+| Collect a transcript from a live model | — | `collect_transcript` |
+| Workspace isolation for side-effecting tasks | — | `WorkspaceCopy` |
+| Cost estimation from token counts | — | `estimate_cost` |
+| FDR control across many comparisons | — | `summarize_sweep` |
+
+Collection is deliberately absent from the CLI. An evaluation that calls a
+model at gate time produces results the reviewer reading the pull request
+cannot reproduce, so the harness records once, commits the transcript, and
+replays it everywhere else.

@@ -218,3 +218,8 @@ aiharness prove path/to/resource.md --runs 10 --json > determinism.json
 Include the logical path, provider/standard, config, and minimal resource needed
 to reproduce. Remove confidential instruction text and behavioral outputs
 before sharing.
+
+## Piping output to `head` or `less`
+
+Closing the pipe early is normal shell usage, not an error. The CLI exits `0`
+with no traceback, matching how a Unix filter behaves.

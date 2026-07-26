@@ -232,3 +232,31 @@ class TestMainDispatch:
         with pytest.raises(SystemExit) as exc:
             main(["--version"])
         assert exc.value.code == 0
+
+
+class TestBrokenPipe:
+    """`aiharness behavioral | head` is normal shell usage, not an error.
+
+    Verified in a subprocess rather than in-process: the handler closes
+    process stdout, which would tear down pytest's own capture. A real
+    pipe that closes early is the thing being tested, so a real pipe is
+    what the test uses.
+    """
+
+    def test_piping_to_head_does_not_traceback(self):
+        """End-to-end: the real command through a pipe that closes early."""
+        import subprocess
+        import sys
+
+        completed = subprocess.run(
+            f"{sys.executable} -m aiharness.cli behavioral "
+            "--baseline benchmarks/corpus/agent/baseline.md "
+            "--candidate benchmarks/corpus/agent/candidate.md "
+            "--tasks benchmarks/corpus/agent/tasks.json "
+            "--transcript benchmarks/corpus/agent/transcript.json | head -3",
+            shell=True,
+            capture_output=True,
+            text=True,
+        )
+        assert "BrokenPipeError" not in completed.stderr
+        assert "Traceback" not in completed.stderr

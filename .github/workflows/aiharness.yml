@@ -31,13 +31,39 @@ jobs:
           path: ruff.log
           retention-days: 5
 
+  types:
+    # This package ships py.typed, which promises consumers that its
+    # annotations are true. Nothing checked them, so the promise was
+    # untested: adapter and analyzer contracts were typed as bare
+    # objects and callables that could not carry the attributes every
+    # caller reads back off them.
+    name: Static types (mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          pip install -c constraints.txt -e .
+          pip install mypy
+      - name: Check
+        run: mypy aiharness --ignore-missing-imports 2>&1 | tee mypy.log
+      - name: Upload type diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mypy-diagnostics
+          path: mypy.log
+
   tests:
     name: Test suite (coverage >= 90%) — py${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
@@ -106,6 +132,18 @@ jobs:
           done | sort -u | tee behavioral-proof.txt
           test "$(wc -l < behavioral-proof.txt)" = "1" \
             && echo "Behavioral replay, including its bootstrap interval, is seed-independent."
+      - name: Prove the agent trace replay is stable across hash seeds
+        run: |
+          for seed in 0 1 42; do
+            PYTHONHASHSEED=$seed aiharness behavioral \
+              --baseline benchmarks/corpus/agent/baseline.md \
+              --candidate benchmarks/corpus/agent/candidate.md \
+              --tasks benchmarks/corpus/agent/tasks.json \
+              --transcript benchmarks/corpus/agent/transcript.json --json \
+              | python -c "import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest())"
+          done | sort -u | tee agent-proof.txt
+          test "$(wc -l < agent-proof.txt)" = "1" \
+            && echo "Agent trace replay, including tool-call grading, is seed-independent."
 
   resource-gate:
     name: AI resource quality gate
@@ -147,7 +185,46 @@ jobs:
             --baseline benchmarks/corpus/behavioral/baseline.md \
             --candidate benchmarks/corpus/behavioral/candidate.md \
             --tasks benchmarks/corpus/behavioral/tasks.json \
-            --transcript benchmarks/corpus/behavioral/transcript.json
+            --transcript benchmarks/corpus/behavioral/transcript.json \
+            --junit reports/behavioral-junit.xml
+      - name: Agent trace replay (tool calls, budgets, environment)
+        run: |
+          aiharness behavioral \
+            --baseline benchmarks/corpus/agent/baseline.md \
+            --candidate benchmarks/corpus/agent/candidate.md \
+            --tasks benchmarks/corpus/agent/tasks.json \
+            --transcript benchmarks/corpus/agent/transcript.json \
+            --junit reports/agent-junit.xml
+      - name: Skill selection risk (repository catalog)
+        run: |
+          aiharness trigger --repo . \
+            --fail-on-severity error \
+            --sarif reports/triggering.sarif \
+            --junit reports/triggering-junit.xml
+      # The scored half, with explicit floors. Without --cases the
+      # command only lints descriptions, which cannot fail on the
+      # accuracy this layer exists to measure.
+      - name: Skill selection accuracy (scored, with floors)
+        run: |
+          aiharness trigger --repo benchmarks/corpus/triggering/after \
+            --exclude none \
+            --cases benchmarks/corpus/triggering/cases.json \
+            --selections benchmarks/corpus/triggering/selections-after.json \
+            --min-exact-match 0.80 --min-f1 0.90 \
+            --junit reports/triggering-scored-junit.xml
+      # A gate nobody has watched fail is a gate nobody knows works. The
+      # pre-rewrite catalog must be rejected by the same floors.
+      - name: Bad control — the pre-rewrite catalog must fail its floors
+        run: |
+          if aiharness trigger --repo benchmarks/corpus/triggering/before \
+               --exclude none \
+               --cases benchmarks/corpus/triggering/cases.json \
+               --selections benchmarks/corpus/triggering/selections-before.json \
+               --min-exact-match 0.80; then
+            echo "::error::the deliberately bad trigger fixture passed its floors"
+            exit 1
+          fi
+          echo "bad control rejected as intended"
       - name: Machine-readable result
         if: always()
         run: |
