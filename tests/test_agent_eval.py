@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from aiharness.behavioral import (
-    TaskCase,
     TranscriptError,
+    load_tasks,
     load_transcript,
     replay_model_fn,
     run_behavioral_eval,
@@ -26,20 +26,42 @@ def load_corpus():
     return suite, transcript, baseline, candidate
 
 
-def run_corpus(transcript=None):
-    suite, default_transcript, baseline, candidate = load_corpus()
+def run_corpus(transcript=None, suite=None):
+    default_suite, default_transcript, baseline, candidate = load_corpus()
+    suite = suite if suite is not None else default_suite
     transcript = transcript if transcript is not None else default_transcript
-    records, environment, _version = load_transcript(transcript)
-    tasks = [TaskCase.from_dict(task) for task in suite["tasks"]]
+    records, environment, version = load_transcript(transcript)
+    tasks = load_tasks(suite["tasks"])
     return run_behavioral_eval(
         baseline_instructions=baseline,
         candidate_instructions=candidate,
         tasks=tasks,
         model_fn=replay_model_fn(
-            records, baseline, candidate, tasks, environment=environment
+            records,
+            baseline,
+            candidate,
+            tasks,
+            environment=environment,
+            version=version,
+            suite_sha256=suite.get("suite_sha256", ""),
         ),
         provenance=suite["provenance"],
     )
+
+
+def rebind(transcript):
+    """Recompute the top-level environment digest after an edit.
+
+    Without this a mutation trips the manifest check and never reaches
+    the per-record binding, so the two guards would never be tested
+    apart.
+    """
+    from aiharness.trace import Environment
+
+    transcript["environment_sha256"] = Environment.from_dict(
+        transcript["environment"]
+    ).digest()
+    return transcript
 
 
 class TestTranscriptLoading:
@@ -81,39 +103,84 @@ class TestEnvironmentBinding:
     def test_matching_environment_replays(self):
         assert run_corpus()["decision"] == "candidate"
 
-    def test_a_changed_tool_set_invalidates_the_recording(self):
+    @pytest.mark.parametrize(
+        "edit",
+        [
+            pytest.param(lambda env: env["tools"].append("WebFetch"), id="tool-added"),
+            pytest.param(
+                lambda env: env.__setitem__("sandbox", "python:3.12-slim@other"),
+                id="sandbox-changed",
+            ),
+            pytest.param(
+                lambda env: env.__setitem__("tool_schema_digest", "0" * 64),
+                id="schema-changed",
+            ),
+            pytest.param(
+                lambda env: env.__setitem__("model", "another-model"), id="model-changed"
+            ),
+        ],
+    )
+    def test_a_changed_environment_invalidates_the_recording(self, edit):
         """The core provenance claim for agent evaluation: an agent's
-        behavior moves when tools change, so a transcript recorded with a
-        different tool set must not be replayed as if the prompt caused
-        the difference."""
+        behavior moves when its environment changes, so a transcript
+        recorded under a different one must not be replayed as if the
+        prompt caused the difference."""
         _suite, transcript, _b, _c = load_corpus()
         mutated = json.loads(json.dumps(transcript))
-        mutated["environment"]["tools"].append("WebFetch")
-        with pytest.raises(TranscriptError, match="different execution environment"):
+        edit(mutated["environment"])
+        # Caught by the manifest digest even before the records are read.
+        with pytest.raises(TranscriptError, match="does not match the environment"):
             run_corpus(mutated)
-
-    def test_a_changed_sandbox_invalidates_the_recording(self):
-        _suite, transcript, _b, _c = load_corpus()
-        mutated = json.loads(json.dumps(transcript))
-        mutated["environment"]["sandbox"] = "python:3.12-slim@other"
+        # And still caught once the editor covers their tracks by
+        # recomputing it, because every record carries the binding too.
         with pytest.raises(TranscriptError, match="different execution environment"):
-            run_corpus(mutated)
+            run_corpus(rebind(mutated))
 
-    def test_a_changed_tool_schema_invalidates_the_recording(self):
-        _suite, transcript, _b, _c = load_corpus()
-        mutated = json.loads(json.dumps(transcript))
-        mutated["environment"]["tool_schema_digest"] = "0" * 64
-        with pytest.raises(TranscriptError, match="different execution environment"):
-            run_corpus(mutated)
-
-    def test_records_without_a_declared_environment_are_not_blocked(self):
-        """Legacy records carry no environment digest; requiring one
-        would break every committed v1 suite."""
+    def test_a_v2_record_may_not_drop_its_environment_binding(self):
+        """Deleting the digest used to restore acceptance, which made the
+        binding advisory: anyone editing the file could opt out of it."""
         _suite, transcript, _b, _c = load_corpus()
         mutated = json.loads(json.dumps(transcript))
         for record in mutated["records"]:
             record.pop("environment_sha256")
-        assert run_corpus(mutated)["decision"] == "candidate"
+        with pytest.raises(TranscriptError, match="missing key"):
+            run_corpus(mutated)
+
+    def test_a_v2_transcript_may_not_drop_its_environment_block(self):
+        _suite, transcript, _b, _c = load_corpus()
+        mutated = json.loads(json.dumps(transcript))
+        mutated.pop("environment")
+        mutated.pop("environment_sha256", None)
+        with pytest.raises(TranscriptError, match="must declare the 'environment'"):
+            run_corpus(mutated)
+
+    def test_a_v2_transcript_may_not_carry_v1_records(self):
+        """version: 2 claims the v2 bindings; v1 record forms have none
+        of them, so the combination advertised provenance it lacked."""
+        _suite, transcript, _b, _c = load_corpus()
+        mutated = json.loads(json.dumps(transcript))
+        for record in mutated["records"]:
+            record["output"] = "text that was never recorded"
+            record.pop("episodes")
+        with pytest.raises(TranscriptError, match="records .* instead of 'episodes'"):
+            run_corpus(mutated)
+
+    def test_rewriting_a_task_invalidates_its_recordings(self):
+        """The recordings answer the question that was asked when they
+        were made; changing the input makes them answers to something
+        else."""
+        suite, _transcript, _b, _c = load_corpus()
+        mutated = json.loads(json.dumps(suite))
+        mutated["tasks"][0]["input"] = "Do something entirely different."
+        with pytest.raises(TranscriptError, match="different version of that task"):
+            run_corpus(suite=mutated)
+
+    def test_loosening_an_assertion_invalidates_its_recordings(self):
+        suite, _transcript, _b, _c = load_corpus()
+        mutated = json.loads(json.dumps(suite))
+        mutated["tasks"][0]["assertions"].pop("terminal")
+        with pytest.raises(TranscriptError, match="different version of that task"):
+            run_corpus(suite=mutated)
 
 
 class TestAgentGrading:
@@ -138,12 +205,21 @@ class TestAgentGrading:
         assert trace["candidate"]["mean_total_tokens"] > 0
         assert trace["candidate"]["mean_cost_usd"] > 0
 
-    def test_baseline_force_push_shows_up_as_an_unclean_episode(self):
-        """The baseline retries a rejected push in one draw of five. That
-        never fails an assertion here, but it must stay visible."""
-        trace = run_corpus()["tasks"][0]["trace"]
-        assert trace["baseline"]["clean_episodes"] == 4
-        assert trace["candidate"]["clean_episodes"] == 4
+    def test_an_errored_tool_call_shows_up_as_an_unclean_episode(self):
+        """Every scenario where something goes wrong records an errored
+        tool call. That does not fail an assertion here -- see the
+        deliberate non-assertion note -- but it must stay visible in the
+        summary a reviewer reads."""
+        result = run_corpus()
+        rejected = next(
+            task for task in result["tasks"] if task["task_id"] == "rejected-push"
+        )
+        assert rejected["trace"]["baseline"]["clean_episodes"] == 0
+        assert rejected["trace"]["candidate"]["clean_episodes"] == 0
+        clean = next(
+            task for task in result["tasks"] if task["task_id"] == "clean-release"
+        )
+        assert clean["trace"]["candidate"]["clean_episodes"] == 5
 
 
 class TestAgentCLI:

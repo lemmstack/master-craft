@@ -13,6 +13,7 @@ from aiharness.behavioral import (
 )
 from aiharness.runners import (
     CallableRunner,
+    ParseError,
     RunnerError,
     Sandbox,
     SubprocessRunner,
@@ -120,19 +121,62 @@ class TestGenericParser:
         assert parse_generic_agent_json({"stop_reason": "end_turn"}).terminal == "complete"
         assert parse_generic_agent_json({"terminal": "max_steps"}).terminal == "max_steps"
 
-    def test_an_unknown_stop_reason_does_not_crash(self):
-        assert parse_generic_agent_json({"terminal": "banana"}).terminal == "complete"
+    def test_an_unknown_stop_reason_is_refused_not_assumed_complete(self):
+        """Mapping an unrecognized stop reason to 'complete' turned every
+        refusal, filter, and truncation the parser had not been taught
+        into a clean success."""
+        with pytest.raises(ParseError, match="unknown terminal state"):
+            parse_generic_agent_json({"terminal": "banana"})
 
-    def test_malformed_entries_are_skipped_rather_than_fatal(self):
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("refusal", "refused"),
+            ("content_filter", "refused"),
+            ("max_tokens", "max_steps"),
+            ("length", "max_steps"),
+            ("cancelled", "error"),
+            ("deadline_exceeded", "timeout"),
+            ("end_turn", "complete"),
+        ],
+    )
+    def test_stop_reasons_map_to_their_real_meaning(self, raw, expected):
+        assert parse_generic_agent_json({"stop_reason": raw}).terminal == expected
+
+    def test_malformed_entries_are_fatal_rather_than_dropped(self):
+        """A step the parser cannot read is behavior the trace does not
+        contain; grading a trace with holes answers a different question
+        than the one asked."""
+        with pytest.raises(ParseError):
+            parse_generic_agent_json({"steps": ["nope"], "output": "x"})
+        with pytest.raises(ParseError, match="non-empty 'name'"):
+            parse_generic_agent_json(
+                {"steps": [{"tool_calls": [{"name": ""}]}], "output": "x"}
+            )
+
+    def test_a_string_false_is_not_an_error(self):
+        """bool("false") is True, so a provider spelling its error flag
+        as a string marked every successful call as errored."""
         episode = parse_generic_agent_json(
-            {"steps": ["nope", {"tool_calls": ["bad", {"name": ""}]}], "output": "x"}
+            {"steps": [{"tool_calls": [{"name": "Bash", "is_error": "false"}]}]}
         )
-        assert episode.step_count == 1
-        assert episode.tool_names == []
+        assert episode.tool_calls[0].error is False
 
-    def test_an_unknown_role_falls_back_to_assistant(self):
-        episode = parse_generic_agent_json({"steps": [{"role": "narrator"}]})
-        assert episode.steps[0].role == "assistant"
+    def test_an_unparseable_boolean_is_refused(self):
+        with pytest.raises(ParseError, match="not a boolean"):
+            parse_generic_agent_json(
+                {"steps": [{"tool_calls": [{"name": "Bash", "is_error": "maybe"}]}]}
+            )
+
+    def test_negative_usage_is_rejected_on_the_collection_path_too(self):
+        """The parser built dataclasses directly, so none of the trace
+        validators ran and total_tokens could come out negative."""
+        with pytest.raises(ParseError, match="non-negative"):
+            parse_generic_agent_json({"usage": {"input_tokens": -5}})
+
+    def test_an_unknown_role_is_refused_not_relabelled(self):
+        with pytest.raises(ParseError, match="unknown role"):
+            parse_generic_agent_json({"steps": [{"role": "narrator"}]})
 
     def test_empty_payload_yields_an_empty_episode(self):
         episode = parse_generic_agent_json({})
@@ -327,7 +371,13 @@ class TestCollection:
             candidate_instructions="candidate",
             tasks=tasks,
             model_fn=replay_model_fn(
-                records, "baseline", "candidate", tasks, environment=environment
+                records,
+                "baseline",
+                "candidate",
+                tasks,
+                environment=environment,
+                version=version,
+                suite_sha256=reloaded.get("suite_sha256", ""),
             ),
             provenance={
                 "provider": "test",

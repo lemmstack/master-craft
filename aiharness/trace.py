@@ -411,18 +411,34 @@ def tool_schema_digest(schemas: Any) -> str:
     return _digest(schemas)
 
 
-def episodes_from_record(record: dict, context: str) -> List[Episode]:
-    """Read the episodes out of one transcript record, v1 or v2.
+def episodes_from_record(
+    record: dict, context: str, version: int = TRANSCRIPT_VERSION
+) -> List[Episode]:
+    """Read the episodes out of one transcript record.
 
-    v1 records carry ``output`` (one draw) or ``samples`` (repeated
-    draws) as strings; v2 records carry ``episodes``. Mixing them in one
-    record is rejected rather than resolved by precedence, because the
-    resolution order would be invisible in the file.
+    The record forms are **version-specific**, not a menu. v1 records
+    carry ``output`` (one draw) or ``samples`` (repeated draws) as
+    strings; v2 records carry ``episodes``. Inferring the version from
+    whichever keys happen to be present is what let a file declare
+    ``version: 2`` — and so claim the v2 bindings — while carrying v1
+    records that have none of them.
     """
     present = [key for key in ("output", "samples", "episodes") if key in record]
     if not present:
         raise TraceError(
             f"{context} declares none of 'output', 'samples', or 'episodes'"
+        )
+    if version >= 2 and "episodes" not in record:
+        raise TraceError(
+            f"{context} is in a version-{version} transcript but records "
+            f"{sorted(present)} instead of 'episodes'; v1 record forms carry "
+            "none of the bindings v2 requires, so declare version 1 or "
+            "re-record"
+        )
+    if version < 2 and "episodes" in record:
+        raise TraceError(
+            f"{context} carries 'episodes' in a version-{version} transcript; "
+            "declare version 2"
         )
     if "episodes" in record and len(present) > 1:
         raise TraceError(

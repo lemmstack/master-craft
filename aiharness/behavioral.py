@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple, Union
+from typing import Callable, List, Optional, Sequence, Tuple, Union
 
 import hashlib
 
@@ -55,11 +55,63 @@ def instructions_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _canonical_digest(payload) -> str:
+    """SHA-256 over a canonical JSON rendering."""
+    return hashlib.sha256(
+        json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def task_digest(task: "TaskCase") -> str:
+    """Identity of one task: what was asked, and what counts as success.
+
+    Binding only the task *id* let a suite rewrite a task's input and
+    assertions while continuing to replay recordings produced under the
+    old ones — the transcript answered a question that was no longer
+    being asked, and nothing in the run said so.
+    """
+    return _canonical_digest(
+        {
+            "id": task.id,
+            "input": task.input,
+            "assertions": task.assertions,
+            "family_id": task.family_id,
+        }
+    )
+
+
+def suite_digest(
+    tasks: Sequence["TaskCase"],
+    rubric: str,
+    provenance: dict,
+    evaluation_version: str = "",
+) -> str:
+    """Identity of a whole suite, including task order.
+
+    Order is included because a suite is a fixed instrument: reordering
+    it changes nothing statistically but does change which recording
+    belongs to which task in a positional reader, and a digest that
+    ignored order would call two different suites the same.
+    """
+    return _canonical_digest(
+        {
+            "tasks": [task_digest(task) for task in tasks],
+            "rubric": rubric,
+            "provenance": provenance,
+            "evaluation_version": evaluation_version,
+        }
+    )
+
+
 class TranscriptError(ValueError):
     """A recorded transcript does not match the evaluation it is replayed into."""
 
 
-def _record_samples(index: int, record: dict) -> List[Episode]:
+def _record_samples(
+    index: int, record: dict, version: int = TRANSCRIPT_VERSION
+) -> List[Episode]:
     """Episodes recorded for one (variant, task) pair.
 
     A record may carry a single ``output`` (one draw), a ``samples``
@@ -73,7 +125,7 @@ def _record_samples(index: int, record: dict) -> List[Episode]:
     pipeline sees one shape regardless of transcript version.
     """
     try:
-        return episodes_from_record(record, f"transcript record {index}")
+        return episodes_from_record(record, f"transcript record {index}", version)
     except TraceError as exc:
         raise TranscriptError(str(exc)) from exc
 
@@ -99,12 +151,24 @@ def load_transcript(payload: dict) -> Tuple[List[dict], Environment, int]:
     records = payload.get("records")
     if not isinstance(records, list) or not records:
         raise TranscriptError("transcript 'records' must be a non-empty array")
+    if version >= 2 and "environment" not in payload:
+        raise TranscriptError(
+            "a version-2 transcript must declare the 'environment' it was "
+            "recorded under; without it a replay cannot tell a prompt "
+            "improvement from a different model or tool set"
+        )
     try:
         environment = Environment.from_dict(
             payload.get("environment"), "transcript environment"
         )
     except TraceError as exc:
         raise TranscriptError(str(exc)) from exc
+    declared = payload.get("environment_sha256")
+    if declared is not None and declared != environment.digest():
+        raise TranscriptError(
+            "the transcript's declared environment_sha256 does not match the "
+            "environment block it accompanies; one of them was edited"
+        )
     return records, environment, version
 
 
@@ -114,6 +178,8 @@ def replay_model_fn(
     candidate_instructions: str,
     tasks: List["TaskCase"],
     environment: Optional[Environment] = None,
+    version: int = 1,
+    suite_sha256: str = "",
 ) -> ModelFn:
     """Build a model callable that replays recorded outputs.
 
@@ -122,10 +188,17 @@ def replay_model_fn(
     That keeps behavioral evaluation reproducible and runnable in CI
     without network access.
 
-    Each record declares the instruction digest it was produced under, so
-    editing an instruction file invalidates its recordings instead of
-    silently replaying outputs the new text never produced — the same
-    provenance rule the judge cache follows.
+    A replay is only evidence about the thing it was recorded against, so
+    a version-2 record must declare, and match, all three bindings:
+
+    ``instructions_sha256``  the revision whose behavior it shows
+    ``task_sha256``          the question asked and what counted as success
+    ``environment_sha256``   the model, tools, and sandbox it ran under
+
+    All three are mandatory rather than checked-when-present. An optional
+    binding is one an editor can delete, and deleting it was enough to
+    replay recordings under a different model with the harness reporting
+    provenance it had not verified.
     """
     if baseline_instructions == candidate_instructions:
         raise TranscriptError(
@@ -136,14 +209,16 @@ def replay_model_fn(
         instructions_digest(baseline_instructions): "baseline",
         instructions_digest(candidate_instructions): "candidate",
     }
-    inputs_by_id = {task.id: task.input for task in tasks}
+    tasks_by_id = {task.id: task for task in tasks}
+    required = {"task_id", "variant", "instructions_sha256"}
+    if version >= 2:
+        required |= {"task_sha256", "environment_sha256"}
+    environment_digest = (environment or Environment()).digest()
     table: dict = {}
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise TranscriptError(f"transcript record {index} is not an object")
-        missing = sorted(
-            {"task_id", "variant", "instructions_sha256"} - set(record)
-        )
+        missing = sorted(required - set(record))
         if missing:
             raise TranscriptError(
                 f"transcript record {index} is missing key(s) {missing}"
@@ -153,27 +228,47 @@ def replay_model_fn(
             raise TranscriptError(
                 f"transcript record {index} has unknown variant {variant!r}"
             )
-        samples = _record_samples(index, record)
+        samples = _record_samples(index, record, version)
+        task_id = record["task_id"]
+        if task_id not in tasks_by_id:
+            raise TranscriptError(
+                f"transcript record {index} refers to unknown task {task_id!r}"
+            )
+        task = tasks_by_id[task_id]
+
         # Instructions are not the only thing that moves an agent's
         # behavior: a tool appearing, a tool schema widening, or the
         # sandbox image changing can move results with the prompt held
-        # constant. When a record declares the environment it was
-        # recorded under, it must match the one being replayed into, or
-        # the comparison would credit the prompt for an environment
-        # difference.
+        # constant, so the environment is bound too.
         declared_environment = record.get("environment_sha256")
-        if declared_environment is not None and environment is not None:
-            if declared_environment != environment.digest():
-                raise TranscriptError(
-                    f"transcript record {index} ({record['variant']}, task "
-                    f"{record['task_id']!r}) was recorded under a different "
-                    "execution environment (tools, model, or sandbox); "
-                    "re-record the transcript"
-                )
+        if declared_environment is not None and declared_environment != environment_digest:
+            raise TranscriptError(
+                f"transcript record {index} ({variant}, task {task_id!r}) was "
+                "recorded under a different execution environment (tools, "
+                "model, or sandbox); re-record the transcript"
+            )
+        # And the task itself: rewriting an input or loosening an
+        # assertion changes the question, so recordings made under the
+        # old one are answers to something else.
+        declared_task = record.get("task_sha256")
+        if declared_task is not None and declared_task != task_digest(task):
+            raise TranscriptError(
+                f"transcript record {index} ({variant}, task {task_id!r}) was "
+                "recorded against a different version of that task (its input "
+                "or assertions changed); re-record the transcript"
+            )
+        declared_suite = record.get("suite_sha256")
+        if declared_suite is not None and suite_sha256 and declared_suite != suite_sha256:
+            raise TranscriptError(
+                f"transcript record {index} ({variant}, task {task_id!r}) was "
+                "recorded against a different suite (its tasks, order, rubric, "
+                "or provenance changed); re-record the transcript"
+            )
+
         expected = digests.get(record["instructions_sha256"])
         if expected is None:
             raise TranscriptError(
-                f"transcript record {index} ({variant}, task {record['task_id']!r}) "
+                f"transcript record {index} ({variant}, task {task_id!r}) "
                 "was recorded against instructions that are not being evaluated; "
                 "re-record the transcript"
             )
@@ -182,12 +277,7 @@ def replay_model_fn(
                 f"transcript record {index} claims variant {variant!r} but its "
                 f"digest matches the {expected} instructions"
             )
-        task_id = record["task_id"]
-        if task_id not in inputs_by_id:
-            raise TranscriptError(
-                f"transcript record {index} refers to unknown task {task_id!r}"
-            )
-        key = (variant, inputs_by_id[task_id])
+        key = (variant, task.input)
         if key in table:
             raise TranscriptError(
                 f"transcript has duplicate records for {variant} task {task_id!r}"
@@ -216,22 +306,85 @@ def replay_model_fn(
 
 @dataclass
 class TaskCase:
+    """One task in a behavioral suite.
+
+    ``family_id`` groups tasks that are variations on the same
+    underlying problem. Eight paraphrases of one scenario are eight
+    recordings but one independent observation, and a test that counts
+    them as eight reaches significance from clones. Tasks that leave it
+    unset are each their own family, which is the right default for a
+    suite of genuinely distinct problems.
+    """
+
     id: str
     input: str
     assertions: dict = field(default_factory=dict)
+    family_id: str = ""
+
+    @property
+    def family(self) -> str:
+        """The cluster this task belongs to; itself when unset."""
+        return self.family_id or self.id
 
     @classmethod
     def from_dict(cls, data: dict) -> "TaskCase":
+        if not isinstance(data, dict):
+            raise ValueError(f"task must be an object, got {type(data).__name__}")
+        task_id = data.get("id")
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise ValueError("task 'id' must be a non-empty string")
+        task_input = data.get("input")
+        if not isinstance(task_input, str) or not task_input.strip():
+            raise ValueError(f"task {task_id!r}: 'input' must be a non-empty string")
+        unknown = sorted(set(data) - {"id", "input", "assertions", "family_id"})
+        if unknown:
+            raise ValueError(f"task {task_id!r}: unknown key(s) {unknown}")
+        family_id = data.get("family_id", "")
+        if not isinstance(family_id, str):
+            raise ValueError(f"task {task_id!r}: 'family_id' must be a string")
         assertions = data.get("assertions", {})
         # Validate at load time rather than at grade time: an unknown
         # assertion key in a merge gate is a gate that silently passes,
         # and the task suite is the last place it can be caught cheaply.
-        validate_assertions(assertions, f"task {data.get('id', '?')!r} assertions")
+        validate_assertions(assertions, f"task {task_id!r} assertions")
         return cls(
-            id=data["id"],
-            input=data["input"],
+            id=task_id,
+            input=task_input,
             assertions=assertions,
+            family_id=family_id,
         )
+
+
+def load_tasks(raw_tasks: Sequence[dict]) -> List[TaskCase]:
+    """Build a task suite, rejecting duplicate identities.
+
+    Two tasks sharing an id make every later lookup ambiguous; two
+    sharing an input are the same question asked twice, which inflates
+    the independent-unit count unless they are declared as one family.
+    """
+    tasks = [TaskCase.from_dict(task) for task in raw_tasks]
+    seen_ids = set()
+    for task in tasks:
+        if task.id in seen_ids:
+            raise ValueError(
+                f"duplicate task id {task.id!r}; ids must be unique within a suite"
+            )
+        seen_ids.add(task.id)
+    by_input: dict = {}
+    for task in tasks:
+        by_input.setdefault(task.input, []).append(task)
+    for _task_input, group in by_input.items():
+        if len(group) < 2:
+            continue
+        families = {task.family for task in group}
+        if len(families) > 1:
+            names = sorted(task.id for task in group)
+            raise ValueError(
+                f"tasks {names} share an identical input but are counted as "
+                f"{len(families)} independent units; give them a shared "
+                "'family_id' if they are variations on one problem"
+            )
+    return tasks
 
 
 def _assertion_pass_rate(episode: Episode, assertions: dict) -> float:
@@ -342,7 +495,7 @@ def run_behavioral_eval(
     ``decision_rule`` selects how ``decision`` is reached:
 
     - ``"significance"`` — only call it improved or degraded when the
-      paired difference survives an exact McNemar test at ``alpha``;
+      difference survives the primary estimand's test at ``alpha``;
     - ``"win-loss"`` — the historical rule: more task wins than losses;
     - ``"auto"`` (default) — significance when at least two samples per
       task were recorded, win/loss otherwise, because a single sample

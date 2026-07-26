@@ -30,6 +30,7 @@ from aiharness.gitdiff import changed_files, git_show, resolve_comparison_base
 from aiharness.orchestrator import evaluate_change, review_resource, run_expectations
 from aiharness.report import render_code_quality, render_junit, render_sarif
 from aiharness.report.evaluation import (
+    behavioral_gate,
     reports_from_behavioral,
     reports_from_triggering,
 )
@@ -481,11 +482,12 @@ def _cmd_behavioral(args) -> int:
     evaluation deterministic and runnable in CI.
     """
     from aiharness.behavioral import (
-        TaskCase,
         TranscriptError,
+        load_tasks,
         load_transcript,
         replay_model_fn,
         run_behavioral_eval,
+        suite_digest,
     )
     from aiharness.jsonutil import load_json_file
     from aiharness.trace import Environment
@@ -511,13 +513,27 @@ def _cmd_behavioral(args) -> int:
         return USAGE_ERROR
 
     try:
-        tasks = [TaskCase.from_dict(task) for task in raw_tasks]
+        tasks = load_tasks(raw_tasks)
     except (KeyError, TypeError) as exc:
         print(f"error: malformed task definition: {exc}", file=sys.stderr)
         return USAGE_ERROR
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return USAGE_ERROR
+
+    rubric = suite.get("rubric", "Which output better satisfies the task?")
+    provenance = suite.get("provenance")
+    declared_suite_sha = suite.get("suite_sha256", "")
+    if declared_suite_sha and isinstance(provenance, dict):
+        computed = suite_digest(tasks, rubric, provenance)
+        if computed != declared_suite_sha:
+            print(
+                "error: the task suite's declared suite_sha256 does not match "
+                "its contents; a task, its order, the rubric, or the "
+                "provenance was edited after recording",
+                file=sys.stderr,
+            )
+            return USAGE_ERROR
 
     baseline_instructions = Path(args.baseline).read_text(encoding="utf-8")
     candidate_instructions = Path(args.candidate).read_text(encoding="utf-8")
@@ -528,14 +544,16 @@ def _cmd_behavioral(args) -> int:
             candidate_instructions,
             tasks,
             environment=environment,
+            version=transcript_version,
+            suite_sha256=declared_suite_sha,
         )
         result = run_behavioral_eval(
             baseline_instructions=baseline_instructions,
             candidate_instructions=candidate_instructions,
             tasks=tasks,
             model_fn=model_fn,
-            rubric=suite.get("rubric", "Which output better satisfies the task?"),
-            provenance=suite.get("provenance"),
+            rubric=rubric,
+            provenance=provenance,
             artifacts_path=args.artifacts,
             alpha=args.alpha,
             decision_rule="significance" if args.require_significance else "auto",
@@ -551,6 +569,8 @@ def _cmd_behavioral(args) -> int:
         "inconclusive": "inconclusive",
     }[result["decision"]]
     result["direction"] = direction
+    decision = behavioral_gate(result)
+    result["gate"] = decision.as_dict()
     result["transcript_version"] = transcript_version
     if environment.digest() != Environment().digest():
         result["environment"] = environment.as_dict()
@@ -575,7 +595,8 @@ def _cmd_behavioral(args) -> int:
             f"{statistics['candidate_pass_rate']:.2f} "
             f"(effect {statistics['effect']:+.2f}, "
             f"{int((1 - statistics['alpha']) * 100)}% CI [{low:+.2f}, {high:+.2f}], "
-            f"McNemar p={statistics['p_value']:.4f}, rule {result['decision_rule']})"
+            f"{statistics['test']} p={statistics['p_value']:.4f}, "
+            f"rule {result['decision_rule']})"
         )
         graded = result["graded_statistics"]
         # Worth a line only when the two tests disagree: that means
@@ -604,7 +625,10 @@ def _cmd_behavioral(args) -> int:
                 f"assertions {task['baseline_pass_rate']:.2f} → {task['candidate_pass_rate']:.2f})"
             )
             _print_trace_line(task)
-    return GATE_FAILED if direction == "degraded" else OK
+        print(f"Gate: {decision.status.upper()} — {decision.reason}")
+    # One decision object drives the exit status, the suite row, and
+    # every report format, so they cannot disagree about this run.
+    return decision.exit_code
 
 
 def _cmd_trigger(args) -> int:

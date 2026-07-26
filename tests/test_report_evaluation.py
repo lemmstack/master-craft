@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from aiharness.behavioral import (
-    TaskCase,
+    load_tasks,
     load_transcript,
     replay_model_fn,
     run_behavioral_eval,
@@ -27,14 +27,20 @@ def agent_result():
     transcript = load_json_file(str(AGENT / "transcript.json"))
     baseline = (AGENT / "baseline.md").read_text(encoding="utf-8")
     candidate = (AGENT / "candidate.md").read_text(encoding="utf-8")
-    records, environment, _version = load_transcript(transcript)
-    tasks = [TaskCase.from_dict(task) for task in suite["tasks"]]
+    records, environment, version = load_transcript(transcript)
+    tasks = load_tasks(suite["tasks"])
     result = run_behavioral_eval(
         baseline_instructions=baseline,
         candidate_instructions=candidate,
         tasks=tasks,
         model_fn=replay_model_fn(
-            records, baseline, candidate, tasks, environment=environment
+            records,
+            baseline,
+            candidate,
+            tasks,
+            environment=environment,
+            version=version,
+            suite_sha256=suite.get("suite_sha256", ""),
         ),
         provenance=suite["provenance"],
     )
@@ -86,12 +92,12 @@ class TestBehavioralReports:
     def test_one_row_per_task(self):
         reports = reports_from_behavioral(agent_result())
         task_rows = [r for r in reports if r.path.startswith("task/")]
-        assert len(task_rows) == 8
+        assert len(task_rows) == 10
         assert all(row.passed for row in task_rows)
 
     def test_trace_movement_appears_in_the_messages(self):
         reports = reports_from_behavioral(agent_result())
-        row = next(r for r in reports if r.path == "task/release-1.4.0")
+        row = next(r for r in reports if r.path == "task/clean-release")
         joined = " ".join(row.messages)
         assert "steps" in joined and "tool calls" in joined
         assert "tokens" in joined and "cost" in joined
@@ -132,10 +138,17 @@ class TestBehavioralReports:
         suite = reports_from_behavioral(result)[0]
         assert any("point estimate" in m for m in suite.messages)
 
-    def test_a_result_without_a_direction_key_still_exports(self):
+    def test_a_library_result_without_a_direction_key_still_gates(self):
+        """The exporter compared result["direction"] against "degraded",
+        a value only the CLI wrote. Given a run_behavioral_eval result
+        the suite row could never fail, however badly the candidate did.
+        The direction is derived from the decision now."""
         result = degraded_result()
         del result["direction"]
-        assert reports_from_behavioral(result)[0].direction == "baseline"
+        suite = reports_from_behavioral(result)[0]
+        assert suite.direction == "degraded"
+        assert suite.passed is False
+        assert suite.gate == "behavioral"
 
     def test_exports_render_in_every_format(self):
         reports = reports_from_behavioral(degraded_result())
@@ -267,7 +280,7 @@ class TestCLIExports:
         assert code == 0
         suite = ET.parse(tmp_path / "j.xml").getroot()
         # One row per task plus the suite row.
-        assert suite.get("tests") == "9"
+        assert suite.get("tests") == "11"
         assert json.loads((tmp_path / "s.sarif").read_text())["version"] == "2.1.0"
 
     def test_trigger_writes_reports_with_query_test_cases(self, tmp_path):

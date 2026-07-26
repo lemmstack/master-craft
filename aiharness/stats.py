@@ -138,7 +138,13 @@ def _binomial_cdf(k: int, n: int, p: float = 0.5) -> float:
 
 
 def mcnemar_exact(baseline_only: int, candidate_only: int) -> float:
-    """Two-sided exact McNemar p-value.
+    """Two-sided exact binomial (sign) test over discordant units.
+
+    Named ``mcnemar_exact`` for the case it was written for — paired
+    binary outcomes, where this *is* McNemar's exact test. Callers that
+    pass counts of per-task *rate* directions are running an exact sign
+    test, which is equally valid and differently named; see
+    ``ComparisonStatistics.test`` for what a given result reports.
 
     ``baseline_only`` counts pairs the baseline passed and the candidate
     failed; ``candidate_only`` the reverse. Pairs where both passed or
@@ -517,15 +523,15 @@ def wilcoxon_signed_rank(
     """Paired test for continuous or ordinal per-task differences.
 
     Binary pass/fail throws away most of what a trajectory eval measures.
-    A task that went from 2 of 5 assertions to 4 of 5 improved; McNemar
+    A task that went from 2 of 5 assertions to 4 of 5 improved; a test
     over "did every assertion pass" scores it as no change on both sides.
     This is the test for that case: it works on the magnitudes of the
     per-task differences, needing only that they are orderable.
 
     Returns ``(statistic, p_value, effective_n)``. Zero differences are
     dropped, matching the convention that a task where nothing moved
-    carries no information about direction — the same reason McNemar
-    discards concordant pairs.
+    carries no information about direction — the same reason the sign
+    test discards concordant pairs.
 
     The p-value is exact for ``n <= 20`` by enumerating all sign
     assignments, and a normal approximation with continuity correction
@@ -709,8 +715,8 @@ def summarize_paired_graded(
 
     Binary grading discards most of what a trajectory evaluation
     measures. A task that goes from 2 of 5 assertions to 4 of 5 improved,
-    but "did every assertion pass" is false on both sides, so McNemar
-    sees a concordant pair and the improvement vanishes.
+    but "did every assertion pass" is false on both sides, so the
+    binary test sees a concordant pair and the improvement vanishes.
 
     Each sequence is one mean score per task, already aggregated across
     that task's samples, so the unit of analysis is the task exactly as

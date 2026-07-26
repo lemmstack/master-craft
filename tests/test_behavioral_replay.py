@@ -282,7 +282,7 @@ class TestBehavioralCLI:
     def test_malformed_task_is_a_usage_error(self, tmp_path, capsys):
         argv = _suite_files(tmp_path, tasks=[{"input": "missing an id"}])
         assert main(argv) == 2
-        assert "malformed task definition" in capsys.readouterr().err
+        assert "'id' must be a non-empty string" in capsys.readouterr().err
 
     def test_invalid_json_is_a_usage_error(self, tmp_path, capsys):
         argv = _suite_files(tmp_path)

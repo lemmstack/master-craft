@@ -211,20 +211,20 @@ class TestEnvironment:
 
 class TestEpisodesFromRecord:
     def test_v1_output_becomes_one_episode(self):
-        episodes = episodes_from_record({"output": "a"}, "r")
+        episodes = episodes_from_record({"output": "a"}, "r", version=1)
         assert [ep.final_output for ep in episodes] == ["a"]
 
     def test_v1_samples_become_several_episodes(self):
-        episodes = episodes_from_record({"samples": ["a", "b"]}, "r")
+        episodes = episodes_from_record({"samples": ["a", "b"]}, "r", version=1)
         assert [ep.final_output for ep in episodes] == ["a", "b"]
 
     def test_v1_redundant_but_agreeing_output_is_accepted(self):
-        episodes = episodes_from_record({"samples": ["a"], "output": "a"}, "r")
+        episodes = episodes_from_record({"samples": ["a"], "output": "a"}, "r", version=1)
         assert len(episodes) == 1
 
     def test_v1_disagreeing_output_and_samples_is_fatal(self):
         with pytest.raises(TraceError, match="disagree"):
-            episodes_from_record({"samples": ["a"], "output": "b"}, "r")
+            episodes_from_record({"samples": ["a"], "output": "b"}, "r", version=1)
 
     def test_v2_episodes_parse(self):
         episodes = episodes_from_record(

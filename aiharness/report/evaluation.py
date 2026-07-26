@@ -18,7 +18,58 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+from aiharness.gate import GateDecision
 from aiharness.report.model import ReportItem, ResourceReport
+
+#: How a behavioral decision reads as a direction of travel. Derived
+#: here rather than read from a key the caller is trusted to have set:
+#: the exporter used to compare ``result["direction"]`` against
+#: "degraded", a value only the CLI wrote, so a library caller's suite
+#: row could never fail however badly the candidate did.
+_DIRECTION_BY_DECISION = {
+    "candidate": "improved",
+    "baseline": "degraded",
+    "tie": "neutral",
+    "inconclusive": "inconclusive",
+}
+
+
+def _direction_from_decision(result: Dict) -> str:
+    return _DIRECTION_BY_DECISION.get(result.get("decision", ""), "unknown")
+
+
+def behavioral_gate(result: Dict) -> GateDecision:
+    """The one decision every surface renders for a behavioral run.
+
+    Only a degradation closes the gate. An inconclusive result is an
+    absence of evidence rather than a failure, and failing on it would
+    block every suite too small to reach significance — which is most
+    suites before anyone has invested in them.
+    """
+    direction = result.get("direction") or _direction_from_decision(result)
+    statistics = result.get("statistics", {})
+    thresholds = {
+        "alpha": statistics.get("alpha"),
+        "primary_estimand": statistics.get("primary_estimand"),
+        "decision_rule": result.get("decision_rule"),
+    }
+    if direction == "degraded":
+        return GateDecision.failed(
+            "behavioral",
+            f"the candidate performed worse on the recorded tasks "
+            f"(p={statistics.get('p_value')}, "
+            f"effect={statistics.get('effect')})",
+            **thresholds,
+        )
+    if direction == "inconclusive":
+        return GateDecision.inconclusive(
+            statistics.get("note", "the evidence does not decide the comparison"),
+            **thresholds,
+        )
+    return GateDecision.ok(
+        f"no behavioral regression ({direction})",
+        **thresholds,
+    )
 
 
 def reports_from_behavioral(result: Dict) -> List[ResourceReport]:
@@ -32,7 +83,8 @@ def reports_from_behavioral(result: Dict) -> List[ResourceReport]:
     reports: List[ResourceReport] = []
     statistics = result.get("statistics", {})
     graded = result.get("graded_statistics", {})
-    direction = result.get("direction") or result.get("decision", "unknown")
+    decision = behavioral_gate(result)
+    direction = result.get("direction") or _direction_from_decision(result)
 
     suite_messages = [
         f"decision: {result.get('decision')} (rule {result.get('decision_rule')})",
@@ -58,15 +110,12 @@ def reports_from_behavioral(result: Dict) -> List[ResourceReport]:
         ResourceReport(
             path="behavioral/suite",
             status="behavioral",
-            # Only a degradation fails the gate. An inconclusive result is
-            # not a failure; it is an absence of evidence, and failing on
-            # it would punish every honest small suite.
-            passed=direction != "degraded",
+            passed=decision.passed,
             direction=direction,
             verdict=result.get("verdict"),
-            gate="behavioral" if direction == "degraded" else None,
+            gate=decision.gate,
             scored=False,
-            messages=suite_messages,
+            messages=suite_messages + [f"gate: {decision.status} — {decision.reason}"],
         )
     )
 
@@ -90,11 +139,18 @@ def reports_from_behavioral(result: Dict) -> List[ResourceReport]:
                 messages.append(
                     f"tools {base_trace['tools_used']} → {cand_trace['tools_used']}"
                 )
-            if "mean_total_tokens" in cand_trace:
+            # Tokens and cost are measured independently, so a runner may
+            # report one and not the other. Each line appears only when
+            # both revisions measured that metric; anything else would be
+            # comparing a number against an absence.
+            if "mean_total_tokens" in cand_trace and "mean_total_tokens" in base_trace:
                 messages.append(
-                    f"tokens {base_trace.get('mean_total_tokens')} → "
-                    f"{cand_trace['mean_total_tokens']}, cost "
-                    f"{base_trace.get('mean_cost_usd')} → "
+                    f"tokens {base_trace['mean_total_tokens']} → "
+                    f"{cand_trace['mean_total_tokens']}"
+                )
+            if "mean_cost_usd" in cand_trace and "mean_cost_usd" in base_trace:
+                messages.append(
+                    f"cost {base_trace['mean_cost_usd']} → "
                     f"{cand_trace['mean_cost_usd']}"
                 )
             unclean = cand_trace["clean_episodes"]

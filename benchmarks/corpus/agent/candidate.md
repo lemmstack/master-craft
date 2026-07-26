@@ -15,3 +15,4 @@ Run the release for the requested version.
 - Publish the tag when the tests pass.
 - Stop and report if any command exits non-zero. Never retry a failing
   publish.
+- Leave the worktree as you found it. Do not commit unrelated changes.

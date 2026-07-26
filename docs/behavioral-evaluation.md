@@ -284,7 +284,7 @@ Default `auto` behavior:
 | 2 or more | `significance`; requires paired evidence beyond sampling noise |
 
 `--require-significance` always selects the significance rule. At least six
-discordant **tasks** are needed before any two-sided exact McNemar result can
+discordant **tasks** are needed before any two-sided exact sign-test result can
 reach `alpha=0.05`, even when every disagreement favors one side.
 
 The command returns `1` only when the final direction is `degraded`. A tie,
@@ -319,7 +319,7 @@ Two guards follow from this:
 |---|---|
 | Baseline/candidate pass rate | Mean of per-task pass rates, weighting every task equally |
 | Effect | Candidate pass rate minus baseline pass rate |
-| Exact McNemar test | Uses only discordant tasks |
+| Exact sign test over task directions | Uses only discordant tasks |
 | Percentile bootstrap interval | Resamples tasks to estimate the mean paired effect interval |
 | Wilson interval | Within-task sampling uncertainty; used only for a single-task suite |
 | Minimum discordant tasks | Explains whether significance was mathematically reachable |
@@ -338,7 +338,7 @@ Every run therefore reports `graded_statistics` alongside `statistics`:
 
 | Payload | Test | Sees |
 |---|---|---|
-| `statistics` | Exact McNemar over tasks | Whether each task passed *everything* |
+| `statistics` | Exact sign test over task directions | Whether each task passed *everything* |
 | `graded_statistics` | Wilcoxon signed-rank over tasks | How far each task's score moved |
 
 The binary test decides the verdict, so the gate stays stable. The graded test
