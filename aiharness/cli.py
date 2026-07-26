@@ -1084,6 +1084,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         return USAGE_ERROR
     try:
         return args.func(args)
+    except BrokenPipeError:
+        # `aiharness behavioral | head` closes stdout mid-report. That is
+        # normal shell usage, not an error, so exit the way a Unix filter
+        # does rather than dumping a traceback.
+        #
+        # Closing at the Python level discards the unflushed buffer, so the
+        # interpreter's own flush at shutdown has nothing left to fail on
+        # and cannot print "Exception ignored" after this is handled. The
+        # usual recipe dup2s devnull over fd 1 instead, which also works
+        # but replaces a descriptor the caller may own.
+        try:
+            sys.stdout.close()
+        except BrokenPipeError:  # pragma: no cover - already unwritable
+            pass
+        return OK
     except FileNotFoundError as exc:
         print(f"error: file not found: {exc.filename or exc}", file=sys.stderr)
         return USAGE_ERROR
