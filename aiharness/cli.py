@@ -9,6 +9,8 @@ Subcommands:
 - ``graph``       — repository-level reference graph analysis
 - ``behavioral``  — replay recorded model outputs to compare task
   performance between two revisions
+- ``discriminate`` — measure what each layer can decide, over a corpus
+  whose pairs are labelled from something other than the score
 - ``ci``          — evaluate every changed resource vs a git base ref
 
 Exit codes: 0 success, 1 quality gate failed (degraded verdict, failed
@@ -40,6 +42,7 @@ from aiharness.report.model import (
     all_items,
     items_from_result,
 )
+from aiharness.discriminate import MIN_PAIRS_PER_FAMILY
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
 from aiharness.triggering import (
@@ -916,6 +919,68 @@ def _graph_against_base(args, cfg, candidate_report, compare) -> int:
     return GATE_FAILED if diff["introduced_errors"] else OK
 
 
+def _cmd_discriminate(args) -> int:
+    """Measure what each layer can decide, over a labelled corpus.
+
+    The gate is on ``silently_wrong`` rather than on accuracy. A layer
+    that cannot rank a change is a documented limitation; a layer that
+    cannot rank a change and reports ``neutral`` is a gate that passes
+    things nobody assessed, and that is the failure worth blocking on.
+    """
+    from aiharness.discriminate import (
+        CorpusError,
+        discrimination_gate,
+        render_markdown,
+        run_discrimination,
+    )
+
+    try:
+        payload = run_discrimination(
+            args.corpus,
+            neutral_band=args.neutral_band,
+            min_pairs=args.min_pairs,
+        )
+    except CorpusError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+    passed, reason = discrimination_gate(
+        payload,
+        max_silently_wrong=args.max_silently_wrong,
+        min_honest_coverage=args.min_honest_coverage,
+    )
+    payload["gate"] = {"passed": passed, "reason": reason}
+
+    if args.markdown:
+        Path(args.markdown).write_text(render_markdown(payload), encoding="utf-8")
+
+    if args.json:
+        _print_json(envelope("discrimination", payload))
+    else:
+        head = payload["headline"]
+        print(
+            f"Discrimination over {payload['pairs']} labelled pair(s) "
+            f"(corpus {payload['corpus_version']}, grade "
+            f"{payload['evidence_grade']})"
+        )
+        for family in payload["families"]:
+            print(
+                f"  {family['family']}: {family['pairs']} pair(s), lexical "
+                f"ranked {family['static_lexical_ranked']['count']}, correct "
+                f"{family['correct']['count']}, declared "
+                f"{family['declared']['count']}, silently wrong "
+                f"{family['silently_wrong']['count']}"
+            )
+        coverage = head["honest_coverage"]
+        low, high = coverage["ci95"]
+        print(
+            f"Honest coverage: {coverage['count']}/{payload['pairs']} "
+            f"({coverage['rate']:.0%}, 95% CI [{low:.2f}, {high:.2f}])"
+        )
+        print(f"Gate: {'PASS' if passed else 'FAIL'} — {reason}")
+    return OK if passed else GATE_FAILED
+
+
 def _cmd_rules(args) -> int:
     """Print the rule catalog.
 
@@ -1234,6 +1299,51 @@ def build_parser() -> argparse.ArgumentParser:
     p_ci.add_argument("--json", action="store_true", help="emit JSON")
     _add_report_flags(p_ci)
     p_ci.set_defaults(func=_cmd_ci)
+
+    p_discriminate = sub.add_parser(
+        "discriminate",
+        help="measure what each analysis layer can decide, over a labelled corpus",
+    )
+    p_discriminate.add_argument(
+        "--corpus",
+        default="benchmarks/adversarial/manifest.json",
+        help="labelled pair manifest (default: the shipped adversarial corpus)",
+    )
+    p_discriminate.add_argument(
+        "--markdown", metavar="PATH", help="write the rendered report to PATH"
+    )
+    p_discriminate.add_argument(
+        "--neutral-band",
+        type=float,
+        default=1.0,
+        help="score movement treated as no change (default 1.0)",
+    )
+    p_discriminate.add_argument(
+        "--min-pairs",
+        type=int,
+        default=MIN_PAIRS_PER_FAMILY,
+        help=(
+            "pairs a family needs before its rate is reported "
+            f"(default {MIN_PAIRS_PER_FAMILY})"
+        ),
+    )
+    p_discriminate.add_argument(
+        "--max-silently-wrong",
+        type=int,
+        default=0,
+        help=(
+            "how many pairs may be ranked wrongly with no evidence finding "
+            "to say so (default 0)"
+        ),
+    )
+    p_discriminate.add_argument(
+        "--min-honest-coverage",
+        type=float,
+        default=1.0,
+        help="floor for (correct + declared) / pairs (default 1.0)",
+    )
+    p_discriminate.add_argument("--json", action="store_true", help="emit JSON")
+    p_discriminate.set_defaults(func=_cmd_discriminate)
 
     p_rules = sub.add_parser(
         "rules", help="print the rule catalog consumed by suppressions and policies"

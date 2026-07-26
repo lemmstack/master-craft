@@ -47,6 +47,7 @@ KINDS = (
     "triggering",
     "expectations",
     "determinism",
+    "discrimination",
     "rules",
 )
 
