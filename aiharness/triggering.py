@@ -296,7 +296,89 @@ def analyze_catalog(
                         ),
                     )
                 )
+                continue
+            # Vocabulary overlap only sees collisions that share words.
+            # Two skills that both promote a build to production, written
+            # by two people, share almost none — "publishes the release
+            # candidate to the live environment" and "rolls out the
+            # verified build so end users receive it" scored 0.0 and were
+            # reported clean, which is the exact failure this layer
+            # exists to catch.
+            shared, classes = _semantic_overlap(card, other)
+            if shared:
+                findings.append(
+                    _finding(
+                        "trigger.description.semantic-collision",
+                        "warning",
+                        f"skills {card.id!r} and {other.id!r} describe the same "
+                        f"operation ({', '.join(classes)}) in different words; "
+                        "a selector has no basis to prefer one",
+                        other.path,
+                        remediation=(
+                            "Name the condition that picks one over the other — "
+                            "the environment, the trigger, or the input each "
+                            "one expects"
+                        ),
+                    )
+                )
     return sort_findings(findings)
+
+
+def _semantic_overlap(left: SkillCard, right: SkillCard) -> Tuple[bool, List[str]]:
+    """Whether two cards command the same operation in different words.
+
+    Both name and description are classified, because a selector sees
+    both and a name often carries the verb the description leaves
+    implicit (``back-out`` beside "restores production to the last known
+    good artifact").
+
+    Scope is what keeps this from swallowing catalogs that are correctly
+    differentiated: ``deploy-staging`` and ``deploy-production`` share an
+    action and an object and are exactly the pair a good catalog *should*
+    contain.
+    """
+    from aiharness.lexicon import classify, scopes_conflict, shared_subject
+
+    left_classes = classify(f"{left.name} {left.description}")
+    right_classes = classify(f"{right.name} {right.description}")
+    if scopes_conflict(left_classes, right_classes):
+        return False, []
+    return shared_subject(left_classes, right_classes)
+
+
+def catalog_coverage(
+    cards: Sequence[SkillCard], scored: bool = False
+) -> Dict[str, Any]:
+    """What a catalog run actually checked, stated alongside its findings.
+
+    A run that compared descriptions to each other and found nothing used
+    to print "No selection risks found in the catalog." It had not
+    observed a single selection. Absence of a finding in a layer is not
+    absence of risk, and saying so in the same words as a real all-clear
+    is how a reviewer comes to believe the triggering layer verified
+    something it never looked at.
+    """
+    from aiharness.lexicon import LEXICON_VERSION
+
+    if scored:
+        summary = (
+            f"{len(cards)} description(s) compared for vocabulary and "
+            "class-level overlap, scored against recorded selections"
+        )
+    else:
+        summary = (
+            f"{len(cards)} description(s) compared for vocabulary and "
+            "class-level overlap; selection behavior is unverified because "
+            "no recorded selections were supplied"
+        )
+    return {
+        "catalog_size": len(cards),
+        "vocabulary_overlap": True,
+        "semantic_classes": True,
+        "recorded_selections": bool(scored),
+        "lexicon_version": LEXICON_VERSION,
+        "summary": summary,
+    }
 
 
 @dataclass

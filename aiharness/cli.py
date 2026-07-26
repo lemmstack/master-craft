@@ -42,7 +42,11 @@ from aiharness.report.model import (
 )
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
-from aiharness.triggering import COLLISION_THRESHOLD, DEFAULT_CATALOG_EXCLUDES
+from aiharness.triggering import (
+    COLLISION_THRESHOLD,
+    DEFAULT_CATALOG_EXCLUDES,
+    catalog_coverage,
+)
 
 OK, GATE_FAILED, USAGE_ERROR = 0, 1, 2
 
@@ -762,6 +766,11 @@ def _cmd_trigger(args) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return USAGE_ERROR
     payload["gate"] = decision.as_dict()
+    # What this run actually inspected. A catalog pass that compared
+    # descriptions to each other and observed no selection has not
+    # verified that the right skill loads, and must not be reported in
+    # the same words as a run that did.
+    payload["coverage"] = catalog_coverage(cards, scored=score is not None)
     if score is not None:
         # Answers "is this suite anywhere near big enough" before anyone
         # invests in growing it, which is cheap to act on early and
@@ -785,7 +794,8 @@ def _cmd_trigger(args) -> int:
             location = f" ({finding.path})" if finding.path else ""
             print(f"[{finding.severity.upper()}] {finding.rule_id}{location} — {finding.message}")
         if not findings:
-            print("No selection risks found in the catalog.")
+            print("No catalog-level selection risks found.")
+        print(f"Coverage: {payload['coverage']['summary']}")
         if score is not None:
             def _fmt(value):
                 return "undefined" if value is None else f"{value:.2f}"

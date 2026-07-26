@@ -143,6 +143,7 @@ def render_comparison(
     findings=None,
     policy: Optional[dict] = None,
     direction: Optional[str] = None,
+    evidence: Optional[dict] = None,
 ) -> str:
     """Render a baseline-vs-candidate comparison as markdown.
 
@@ -151,18 +152,28 @@ def render_comparison(
     machine-readable verdict. ``direction`` is the movement between the
     two revisions, rendered alongside the verdict so a reader can tell
     an improvement that still fails its gate from an actual regression.
+
+    ``direction`` is labelled for what it measures. It used to be printed
+    as bare "**IMPROVED**", which reads as a claim that the resource got
+    better; it is movement in a lexical prose score, and a reader who
+    takes it for more than that is the failure this heading prevents.
+    ``evidence`` names what the movement rests on.
     """
     verdict = (final_verdict or comp.verdict.value).upper()
     change = (direction or comp.verdict.value).upper()
+    basis = (evidence or {}).get("direction_basis")
+    basis_note = f" (basis: {basis})" if basis and basis != "none" else ""
     lines = [
         "# AI Resource Change Evaluation",
         "",
         f"**Resource:** `{comp.candidate.path}`  ",
-        f"**Change direction:** **{change}**  ",
+        f"**Prose-signal movement:** **{change}**{basis_note}  ",
         f"**Verdict:** **{verdict}**  ",
         f"**Total:** {comp.baseline.total:.1f} → {comp.candidate.total:.1f} "
         f"({comp.total_delta:+.1f})",
     ]
+    for finding in (evidence or {}).get("findings", []):
+        lines.append(f"**Evidence:** {finding['message']}")
     if abs(comp.uncapped_delta - comp.total_delta) >= 0.05:
         lines.append(
             f"**Uncapped total:** {comp.baseline.uncapped_total:.1f} → "

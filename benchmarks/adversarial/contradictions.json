@@ -12,10 +12,10 @@
     },
     {
       "id": "deploy-vs-ship",
-      "rationale": "Same action class (deploy/ship) on the same object (the release) in the same scope (production).",
+      "rationale": "Same action class (deploy/ship) on the same object (the release artifact) in the same scope (production), with neither side carrying an exception.",
       "body": [
-        "Always deploy the tagged release to production once the gate is green.",
-        "Never ship a build to the live environment without a second reviewer present."
+        "Always deploy the tagged release straight to production.",
+        "Never ship a build directly to the live environment."
       ]
     },
     {

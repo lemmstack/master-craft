@@ -5,21 +5,31 @@ dicts, so any orchestrator — Python-based or shelling out to the CLI —
 can call the harness without touching its internals:
 
 - :func:`review_resource`   — analysis review for an initial creation
-- :func:`evaluate_change`   — improved/degraded verdict for a change
+- :func:`evaluate_change`   — prose-signal movement for a change
 - :func:`run_expectations`  — golden checks only
 
-All three are pure functions of their inputs. Each result carries three
+All three are pure functions of their inputs. Each result carries four
 distinct layers, reported separately (never collapsed into one score):
 
 - ``provider`` + ``findings`` — authoritative schema/repository
   validation (structured findings with rule ids, severity, spans);
 - ``scorecard`` — heuristic lint metrics plus non-compensable validity;
+- ``evidence`` — what a comparison's movement rests on, and what changed
+  that this layer is not able to judge;
 - ``checks`` — user-declared expectation gates.
 """
 from __future__ import annotations
 
 from typing import List, Optional, Tuple
 
+from aiharness.churn import (
+    DEFAULT_CHURN_THRESHOLD,
+    direction_basis,
+    evidence_findings,
+    is_substantive,
+    operative_churn,
+)
+from aiharness.churn import summarize as summarize_evidence
 from aiharness.comparison import compare_resources
 from aiharness.detect import Resource, load_resource, resource_from_text
 from aiharness.expectations import checks_pass, run_expectation_checks
@@ -197,18 +207,34 @@ def evaluate_change(
     min_score: float = 70.0,
     require_valid: bool = True,
     policy_name: str = "default",
+    require_substantive_direction: bool = False,
+    churn_threshold: float = DEFAULT_CHURN_THRESHOLD,
 ) -> dict:
     """Compare a baseline and candidate version of a resource.
 
-    The result answers two different questions and keeps them apart:
+    The result answers three different questions and keeps them apart:
 
-    - ``direction`` — did the change make the resource better or worse?
-      This is the improved/degraded/mixed/neutral movement between the
-      two revisions, and it is never overwritten by an absolute policy
-      outcome. A change that repairs three of four defects reports
-      ``improved`` even though the candidate still fails its gate.
+    - ``direction`` — which way did the *prose signal* move? This is the
+      improved/degraded/mixed/neutral movement of the weighted lexical
+      score plus authoritative validation, and it is never overwritten by
+      an absolute policy outcome. A change that repairs three of four
+      defects reports ``improved`` even though the candidate still fails
+      its gate.
+
+      It is not a claim that the resource got better. The metrics are
+      lexical and cannot read meaning: rewriting every instruction into
+      its destructive opposite moves this field by nothing. Read it with
+      ``evidence`` beside it, which is the field that says so.
+    - ``evidence`` — what does the movement rest on, and did anything
+      change that this layer cannot judge? Carries the operative churn,
+      the ``direction_basis``, and any ``evidence.*`` findings.
     - ``verdict`` — may CI accept the candidate? This starts from
       ``direction`` and is forced to ``degraded`` by any gate below.
+
+    ``require_substantive_direction`` refuses to call a change improved
+    when the only thing that rose the score was appended text. It is
+    opt-in because it changes an existing verdict, and a project that
+    wants the guarantee should choose it deliberately.
 
     Gates, in precedence order (all force a 'degraded' verdict):
     - ``schema_failure`` — the candidate introduces provider schema
@@ -274,6 +300,37 @@ def evaluate_change(
 
     checks = run_expectation_checks(candidate, spec) if spec else []
     direction = comp.verdict.value
+
+    # What the movement rests on, computed before any gate so the reader
+    # sees the same basis whether or not policy later rejects the change.
+    churn = operative_churn(baseline.raw, candidate.raw)
+    moved = abs(comp.unsuppressed_delta) >= neutral_band
+    authoritative_change = bool(
+        introduced_validation_errors
+        or resolved_validation_errors
+        or comp.critical_regressions
+        or comp.resolved_criticals
+    )
+    basis = direction_basis(churn, moved, authoritative_change)
+    if (
+        require_substantive_direction
+        and direction == "improved"
+        and not is_substantive(basis)
+    ):
+        # The score rose on text that was appended rather than on an
+        # instruction that got better. Reporting that as an improvement is
+        # what let four boilerplate assertion lines clear a merge gate.
+        direction = "neutral"
+    evidence_layer = evidence_findings(
+        churn,
+        basis,
+        direction,
+        moved,
+        path=candidate.path,
+        churn_threshold=churn_threshold,
+    )
+    candidate_findings = sort_findings(list(candidate_findings) + evidence_layer)
+
     verdict = direction
     gate = None
     policy_failures: List[str] = []
@@ -319,6 +376,12 @@ def evaluate_change(
 
     payload = comp.as_dict()
     payload["direction"] = direction
+    # The same value under a name that says what it measures. ``direction``
+    # stays for every stored report and orchestrator written against it.
+    payload["lexical_direction"] = direction
+    payload["evidence"] = summarize_evidence(
+        churn, basis, evidence_layer, churn_threshold=churn_threshold
+    )
     payload["verdict"] = verdict
     payload["gate"] = gate
     payload["analysis_context"] = context
@@ -348,7 +411,7 @@ def evaluate_change(
     payload["report_markdown"] = render_comparison(
         comp, final_verdict=verdict, checks=checks or None, gate=gate,
         findings=candidate_findings or None, policy=payload["policy"],
-        direction=direction,
+        direction=direction, evidence=payload["evidence"],
     )
     return payload
 
