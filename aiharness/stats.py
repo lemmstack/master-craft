@@ -202,6 +202,7 @@ class ComparisonStatistics:
     note: str
     effect_ci_informative: bool = True
     interval_method: str = "percentile_bootstrap_over_tasks"
+    test: str = "mcnemar_exact_paired_over_tasks"
 
     def as_dict(self) -> dict:
         return {
@@ -224,7 +225,7 @@ class ComparisonStatistics:
             "alpha": self.alpha,
             "significant": self.significant,
             "sufficient_evidence": self.sufficient_evidence,
-            "test": "mcnemar_exact_paired_over_tasks",
+            "test": self.test,
             "unit_of_analysis": "task",
             "interval_method": self.interval_method,
             "note": self.note,
@@ -253,6 +254,247 @@ def minimum_discordant_tasks(alpha: float = DEFAULT_ALPHA) -> int:
 #: Retained name for the same threshold. The unit is the task, not the
 #: sample pair — see :func:`minimum_discordant_tasks`.
 minimum_discordant_pairs = minimum_discordant_tasks
+
+
+def wilcoxon_signed_rank(
+    differences: Sequence[float], alpha: float = DEFAULT_ALPHA
+) -> Tuple[float, float, int]:
+    """Paired test for continuous or ordinal per-task differences.
+
+    Binary pass/fail throws away most of what a trajectory eval measures.
+    A task that went from 2 of 5 assertions to 4 of 5 improved; McNemar
+    over "did every assertion pass" scores it as no change on both sides.
+    This is the test for that case: it works on the magnitudes of the
+    per-task differences, needing only that they are orderable.
+
+    Returns ``(statistic, p_value, effective_n)``. Zero differences are
+    dropped, matching the convention that a task where nothing moved
+    carries no information about direction — the same reason McNemar
+    discards concordant pairs.
+
+    The p-value is exact for ``n <= 20`` by enumerating all sign
+    assignments, and a normal approximation with continuity correction
+    above that, where the exact computation stops being cheap and the
+    approximation is good.
+    """
+    values = [value for value in differences if value != 0]
+    n = len(values)
+    if n == 0:
+        return (0.0, 1.0, 0)
+
+    ranked = sorted(range(n), key=lambda index: abs(values[index]))
+    ranks = [0.0] * n
+    position = 0
+    while position < n:
+        end = position
+        while (
+            end + 1 < n
+            and abs(values[ranked[end + 1]]) == abs(values[ranked[position]])
+        ):
+            end += 1
+        # Ties share the average of the ranks they span, so a cluster of
+        # equal magnitudes cannot be ordered arbitrarily into a result.
+        average = (position + end) / 2 + 1
+        for index in range(position, end + 1):
+            ranks[ranked[index]] = average
+        position = end + 1
+
+    positive = sum(ranks[i] for i in range(n) if values[i] > 0)
+    negative = sum(ranks[i] for i in range(n) if values[i] < 0)
+    statistic = min(positive, negative)
+
+    if n <= 20:
+        total = 0
+        hits = 0
+        for mask in range(1 << n):
+            candidate_sum = sum(
+                ranks[i] for i in range(n) if mask & (1 << i)
+            )
+            total += 1
+            if candidate_sum <= statistic:
+                hits += 1
+        p_value = min(1.0, 2.0 * hits / total)
+    else:  # pragma: no cover - exercised only by large suites
+        mean = n * (n + 1) / 4
+        variance = n * (n + 1) * (2 * n + 1) / 24
+        if variance <= 0:
+            return (statistic, 1.0, n)
+        z = (abs(statistic - mean) - 0.5) / math.sqrt(variance)
+        p_value = min(1.0, 2.0 * (1.0 - _normal_cdf(z)))
+    return (statistic, p_value, n)
+
+
+def _normal_cdf(z: float) -> float:
+    """Standard normal CDF via the error function."""
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def benjamini_hochberg(
+    p_values: Sequence[float], alpha: float = DEFAULT_ALPHA
+) -> List[bool]:
+    """Which hypotheses survive at FDR ``alpha``, in input order.
+
+    Evaluating fifty skills against a threshold and reporting every one
+    that clears ``p <= 0.05`` manufactures false winners by
+    construction: at fifty independent tests, two or three spurious
+    "improvements" is the *expected* outcome under a null where nothing
+    changed.
+
+    Benjamini-Hochberg controls the expected proportion of false
+    discoveries among the rejections, which is the right error rate for
+    a sweep whose purpose is to decide what to look at next. It is less
+    conservative than controlling the family-wise error rate, which on a
+    large catalog would reject nothing at all.
+    """
+    n = len(p_values)
+    if n == 0:
+        return []
+    order = sorted(range(n), key=lambda index: p_values[index])
+    survivors = [False] * n
+    largest_k = 0
+    for rank, index in enumerate(order, start=1):
+        if p_values[index] <= alpha * rank / n:
+            largest_k = rank
+    for rank, index in enumerate(order, start=1):
+        if rank <= largest_k:
+            survivors[index] = True
+    return survivors
+
+
+@dataclass(frozen=True)
+class SweepResult:
+    """One comparison inside a multi-resource sweep."""
+
+    name: str
+    effect: float
+    p_value: float
+    significant_alone: bool
+    significant_adjusted: bool
+
+    def as_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "effect": round(self.effect, 4),
+            "p_value": round(self.p_value, 6),
+            "significant_alone": self.significant_alone,
+            "significant_adjusted": self.significant_adjusted,
+        }
+
+
+def summarize_sweep(
+    comparisons: Sequence[Tuple[str, "ComparisonStatistics"]],
+    alpha: float = DEFAULT_ALPHA,
+) -> List[SweepResult]:
+    """Apply FDR control across several independent comparisons.
+
+    Both verdicts are reported per comparison. ``significant_alone`` is
+    what the comparison would claim in isolation; ``significant_adjusted``
+    is what survives once the size of the sweep is accounted for. Showing
+    the pair makes the cost of the sweep visible instead of silently
+    changing an answer the reader saw earlier.
+    """
+    if not comparisons:
+        return []
+    p_values = [stats.p_value for _name, stats in comparisons]
+    survivors = benjamini_hochberg(p_values, alpha=alpha)
+    return [
+        SweepResult(
+            name=name,
+            effect=stats.effect,
+            p_value=stats.p_value,
+            significant_alone=stats.significant,
+            significant_adjusted=bool(survived and stats.significant),
+        )
+        for (name, stats), survived in zip(comparisons, survivors, strict=True)
+    ]
+
+
+def summarize_paired_graded(
+    baseline_rates: Sequence[float],
+    candidate_rates: Sequence[float],
+    alpha: float = DEFAULT_ALPHA,
+) -> ComparisonStatistics:
+    """Paired summary over per-task *scores* rather than pass/fail.
+
+    Binary grading discards most of what a trajectory evaluation
+    measures. A task that goes from 2 of 5 assertions to 4 of 5 improved,
+    but "did every assertion pass" is false on both sides, so McNemar
+    sees a concordant pair and the improvement vanishes.
+
+    Each sequence is one mean score per task, already aggregated across
+    that task's samples, so the unit of analysis is the task exactly as
+    it is in :func:`summarize_paired`. The test is Wilcoxon signed-rank
+    over the per-task differences.
+    """
+    if len(baseline_rates) != len(candidate_rates):
+        raise ValueError("paired outcomes must cover the same tasks")
+
+    task_count = len(baseline_rates)
+    differences = [
+        candidate - baseline
+        for baseline, candidate in zip(baseline_rates, candidate_rates, strict=True)
+    ]
+    baseline_mean = sum(baseline_rates) / task_count if task_count else 0.0
+    candidate_mean = sum(candidate_rates) / task_count if task_count else 0.0
+    effect = candidate_mean - baseline_mean
+
+    improved = sum(1 for value in differences if value > 0)
+    degraded = sum(1 for value in differences if value < 0)
+    _statistic, p_value, effective_n = wilcoxon_signed_rank(differences, alpha=alpha)
+
+    needed = minimum_discordant_tasks(alpha)
+    sufficient = effective_n >= needed and task_count >= 2
+    significant = p_value <= alpha and effect != 0 and sufficient
+    ci_informative = task_count >= 2
+
+    if task_count == 0:
+        note = "no paired tasks were available"
+    elif task_count == 1:
+        note = (
+            "one task: a single task supports no inference about tasks in "
+            "general — the effect interval is a point estimate"
+        )
+    elif effective_n == 0:
+        note = "no task changed score; there is nothing to test"
+    elif not sufficient:
+        note = (
+            f"{effective_n} task(s) moved; at least {needed} are needed before "
+            f"any result can reach alpha={alpha:g}"
+        )
+    elif significant:
+        note = "difference is unlikely under the no-effect hypothesis"
+    else:
+        note = "difference is within what sampling noise would produce"
+
+    if ci_informative:
+        baseline_ci = _bootstrap_mean_ci(baseline_rates, alpha=alpha)
+        candidate_ci = _bootstrap_mean_ci(candidate_rates, alpha=alpha)
+        interval_method = "percentile_bootstrap_over_tasks"
+    else:
+        baseline_ci = (baseline_mean, baseline_mean)
+        candidate_ci = (candidate_mean, candidate_mean)
+        interval_method = "point_estimate_single_task"
+
+    return ComparisonStatistics(
+        tasks=task_count,
+        samples_per_variant=0,
+        baseline_rate=baseline_mean,
+        candidate_rate=candidate_mean,
+        effect=effect,
+        effect_ci=paired_bootstrap_ci(differences, alpha=alpha),
+        effect_ci_informative=ci_informative,
+        baseline_ci=baseline_ci,
+        candidate_ci=candidate_ci,
+        interval_method=interval_method,
+        discordant_baseline=degraded,
+        discordant_candidate=improved,
+        p_value=p_value,
+        alpha=alpha,
+        significant=significant,
+        sufficient_evidence=sufficient,
+        note=note,
+        test="wilcoxon_signed_rank_over_tasks",
+    )
 
 
 def summarize_paired(

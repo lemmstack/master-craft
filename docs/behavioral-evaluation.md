@@ -327,6 +327,49 @@ Two guards follow from this:
 The bootstrap uses 2,000 iterations and a seed derived from the data, so
 identical inputs produce byte-identical results across runs and hash seeds.
 
+## Graded scores
+
+Binary grading discards most of what a trajectory evaluation measures. A task
+that goes from 2 of 5 assertions to 4 of 5 improved — but "did every assertion
+pass" is false on both sides, so the exact test sees a concordant pair and the
+improvement disappears.
+
+Every run therefore reports `graded_statistics` alongside `statistics`:
+
+| Payload | Test | Sees |
+|---|---|---|
+| `statistics` | Exact McNemar over tasks | Whether each task passed *everything* |
+| `graded_statistics` | Wilcoxon signed-rank over tasks | How far each task's score moved |
+
+The binary test decides the verdict, so the gate stays stable. The graded test
+is reported as additional evidence, and **a disagreement between them is
+itself informative**: it means assertion scores moved without any task crossing
+the all-or-nothing line. The CLI prints the graded line only in that case.
+
+Both use the task as their unit of analysis, and both need six moved tasks
+before any result can reach `alpha=0.05`.
+
+## Sweeps over many resources
+
+Evaluating fifty skills and reporting every one that clears `p <= 0.05`
+manufactures false winners by construction: at fifty tests, two or three
+spurious "improvements" is the *expected* outcome under a null where nothing
+changed.
+
+`summarize_sweep(comparisons)` applies Benjamini-Hochberg FDR control across a
+set of comparisons and reports both verdicts per resource:
+
+| Field | Meaning |
+|---|---|
+| `significant_alone` | What the comparison would claim in isolation |
+| `significant_adjusted` | What survives once the size of the sweep is counted |
+
+Both are reported so the cost of the sweep is visible, rather than silently
+changing an answer the reader already saw. FDR is the right error rate here —
+controlling the family-wise error rate on a large catalog would reject nothing
+at all. A comparison that was not significant alone never becomes significant
+after adjustment.
+
 The task is the unit the bootstrap generalizes over. Repeated samples reduce
 within-task uncertainty but do not replace task diversity.
 

@@ -31,7 +31,11 @@ import hashlib
 
 from aiharness.graders import episode_pass_rate, validate_assertions
 from aiharness.judge import CachedJudge
-from aiharness.stats import DEFAULT_ALPHA, summarize_paired
+from aiharness.stats import (
+    DEFAULT_ALPHA,
+    summarize_paired,
+    summarize_paired_graded,
+)
 from aiharness.trace import (
     Environment,
     Episode,
@@ -374,6 +378,8 @@ def run_behavioral_eval(
     wins = losses = ties = 0
     baseline_outcomes: List[List[bool]] = []
     candidate_outcomes: List[List[bool]] = []
+    baseline_scores: List[float] = []
+    candidate_scores: List[float] = []
     for task in tasks:
         baseline_samples = _as_samples(model_fn(baseline_instructions, task.input))
         candidate_samples = _as_samples(model_fn(candidate_instructions, task.input))
@@ -392,6 +398,12 @@ def run_behavioral_eval(
         # effect size a reader wants.
         baseline_outcomes.append([rate >= 1.0 for rate in baseline_rates])
         candidate_outcomes.append([rate >= 1.0 for rate in candidate_rates])
+        # Kept alongside the binary outcomes because binarizing throws
+        # away partial credit: a task moving from 2 of 5 assertions to 4
+        # of 5 is concordant under "did everything pass" and invisible to
+        # the exact test.
+        baseline_scores.append(baseline_rate)
+        candidate_scores.append(candidate_rate)
 
         if candidate_rate > baseline_rate:
             winner, decided_by = "candidate", "assertions"
@@ -441,6 +453,9 @@ def run_behavioral_eval(
     statistics = summarize_paired(
         baseline_outcomes, candidate_outcomes, alpha=alpha
     )
+    graded_statistics = summarize_paired_graded(
+        baseline_scores, candidate_scores, alpha=alpha
+    )
     # ``verdict`` counts task wins; ``decision`` additionally asks whether
     # the difference survives the sampling noise in the recordings. With
     # one sample per task there is no noise estimate to survive, so the
@@ -465,6 +480,12 @@ def run_behavioral_eval(
         "decision": decision,
         "decision_rule": effective_rule,
         "statistics": statistics.as_dict(),
+        # Reported alongside, never instead of. The binary test decides
+        # the verdict so the gate stays stable; the graded test is the
+        # one that sees partial credit, and a disagreement between them
+        # is itself informative — it means assertions moved without any
+        # task crossing the all-or-nothing line.
+        "graded_statistics": graded_statistics.as_dict(),
         "wins": wins,
         "losses": losses,
         "ties": ties,

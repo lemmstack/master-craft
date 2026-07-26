@@ -572,6 +572,19 @@ def _cmd_behavioral(args) -> int:
             f"{int((1 - statistics['alpha']) * 100)}% CI [{low:+.2f}, {high:+.2f}], "
             f"McNemar p={statistics['p_value']:.4f}, rule {result['decision_rule']})"
         )
+        graded = result["graded_statistics"]
+        # Worth a line only when the two tests disagree: that means
+        # assertions moved without any task crossing the all-or-nothing
+        # line, which a binary verdict alone would hide entirely.
+        if graded["significant"] != statistics["significant"]:
+            print(
+                f"Graded score: {graded['baseline_pass_rate']:.2f} → "
+                f"{graded['candidate_pass_rate']:.2f} "
+                f"(effect {graded['effect']:+.2f}, Wilcoxon "
+                f"p={graded['p_value']:.4f}"
+                f"{', significant' if graded['significant'] else ''}) — "
+                "partial credit moved where the pass/fail test saw none"
+            )
         if not statistics["effect_ci_informative"]:
             print(
                 "Warning: the effect interval is a point estimate, not a "
