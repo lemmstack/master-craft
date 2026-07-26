@@ -478,10 +478,14 @@ def run_behavioral_eval(
             "significance" if statistics.samples_per_variant >= 2 else "win-loss"
         )
     if effective_rule == "significance":
-        if statistics.significant and statistics.effect > 0:
-            decision = "candidate"
-        elif statistics.significant and statistics.effect < 0:
-            decision = "baseline"
+        # Direction and significance both come from the primary
+        # estimand, so the claim "this is significant" and the claim
+        # "it went this way" are about the same quantity. Taking the
+        # p-value from a test of task counts and the direction from a
+        # mean let a suite where nine of ten tasks improved be reported
+        # as a significant degradation.
+        if statistics.significant and statistics.direction in ("candidate", "baseline"):
+            decision = statistics.direction
         else:
             decision = "inconclusive"
     else:

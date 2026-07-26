@@ -110,12 +110,18 @@ class TestTaskLevelOutcomes:
         )
         assert rates == [(0.25, 0.75), (0.0, 1.0)]
 
-    def test_uneven_sample_counts_pair_on_the_shorter_side(self):
-        rates = task_level_outcomes([[True, True, True]], [[False]])
-        assert rates == [(1.0, 0.0)]
+    def test_uneven_sample_counts_are_rejected(self):
+        """Truncating to the shorter side discarded draws that were
+        recorded and paid for, and changed which observations the binary
+        and graded paths each analyzed."""
+        with pytest.raises(ValueError, match="same number on both sides"):
+            task_level_outcomes([[True, True, True]], [[False]])
 
-    def test_tasks_without_paired_samples_are_dropped(self):
-        assert task_level_outcomes([[]], [[]]) == []
+    def test_tasks_without_samples_are_rejected_not_dropped(self):
+        """Dropping the task removed it from the suite silently, so the
+        reported task count no longer matched the suite that ran."""
+        with pytest.raises(ValueError, match="no samples"):
+            task_level_outcomes([[]], [[]])
 
     def test_mismatched_task_counts_are_rejected(self):
         with pytest.raises(ValueError):
@@ -209,7 +215,10 @@ class TestSummarizePaired:
 
     def test_payload_is_json_safe_and_names_its_methods(self):
         payload = summarize_paired([[True] * 4], [[False] * 4]).as_dict()
-        assert payload["test"] == "mcnemar_exact_paired_over_tasks"
+        # Named for the test that actually runs: the values compared are
+        # per-task pass rates, so this is an exact sign test over task
+        # directions, not McNemar over paired binary outcomes.
+        assert payload["test"] == "exact_sign_test_over_task_directions"
         assert payload["unit_of_analysis"] == "task"
         assert "wilson" in payload["interval_method"]
         assert isinstance(payload["effect_ci"], list)
