@@ -303,7 +303,12 @@ def evaluate_change(
 
     # What the movement rests on, computed before any gate so the reader
     # sees the same basis whether or not policy later rejects the change.
-    churn = operative_churn(baseline.raw, candidate.raw)
+    # ``body``, not ``raw``: frontmatter is metadata, not an instruction.
+    # Counting its delimiters and fields put four extra lines in the
+    # denominator, which halved the reported ratio — a skill whose every
+    # step was inverted read as 50% churn — and made the threshold depend
+    # on how many frontmatter fields a resource happened to declare.
+    churn = operative_churn(baseline.body, candidate.body)
     moved = abs(comp.unsuppressed_delta) >= neutral_band
     authoritative_change = bool(
         introduced_validation_errors
