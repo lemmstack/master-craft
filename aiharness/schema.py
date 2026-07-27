@@ -34,8 +34,22 @@ from typing import Any, Dict
 #:
 #: A v1 consumer reading a v2 payload would misread every one of these,
 #: so the version says so rather than letting it find out.
-SCHEMA_VERSION = "2.0.0"
-SCHEMA_ID = "https://aiharness.dev/schema/v2"
+#: Major bump again: the decision contract changed shape.
+#:
+#: - ``scorecard.grade`` is **removed**. Across 37 sampled resources 34
+#:   scored A, so the letter separated almost nothing while implying a
+#:   calibration that was never performed; ``scorecard.lint_score`` is the
+#:   same number under a name that says what it is, and ``total`` remains
+#:   as an alias for one release.
+#: - a comparison gains ``lexical_direction``, ``quality_direction``,
+#:   ``quality_decision``, ``policy_decision``, ``layers``, ``impact``, and
+#:   ``gaps``. ``direction`` keeps its old meaning and is now one layer's
+#:   answer rather than four questions sharing a field.
+#: - ``quality_direction`` can be ``inconclusive``, which no previous
+#:   value could express. A v2 consumer treating every non-degraded value
+#:   as a pass would misread it, which is exactly what a major is for.
+SCHEMA_VERSION = "3.0.0"
+SCHEMA_ID = "https://aiharness.dev/schema/v3"
 
 #: Document kinds a consumer can dispatch on.
 KINDS = (

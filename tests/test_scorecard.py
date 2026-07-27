@@ -43,18 +43,23 @@ class TestBuildScorecard:
         assert d["path"] == "prompts/p.txt"
         assert isinstance(d["metrics"], list)
         assert [m["id"] for m in d["metrics"]] == sorted(m["id"] for m in d["metrics"])
-        assert "total" in d and "grade" in d
+        assert "lint_score" in d and "total" in d
 
-    def test_grades(self):
-        from aiharness.scorecard import grade_for
+    def test_the_letter_grade_is_gone(self):
+        """34 of 37 sampled resources scored A.
 
-        assert grade_for(95.0) == "A"
-        assert grade_for(85.0) == "B"
-        assert grade_for(75.0) == "C"
-        assert grade_for(65.0) == "D"
-        assert grade_for(30.0) == "F"
+        The letter separated almost nothing while implying a calibration
+        the project has never made, and it was the field most likely to be
+        quoted as "the tool says this skill is an A". The number stays,
+        renamed for the advisory signal it is.
+        """
+        import aiharness.scorecard as scorecard
+
+        assert not hasattr(scorecard, "grade_for")
+        card = build_scorecard(resource_from_text("prompts/p.txt", GOOD_PROMPT))
+        assert not hasattr(card, "grade")
+        assert card.lint_score == card.total
 
     def test_scorecard_deterministic(self):
         r = resource_from_text("prompts/p.txt", BAD_PROMPT)
         assert build_scorecard(r).as_dict() == build_scorecard(r).as_dict()
-

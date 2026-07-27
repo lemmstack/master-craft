@@ -105,13 +105,6 @@ NAMESPACES: Dict[str, dict] = {
         "pattern": "critical.<check>",
         "description": "Non-compensable validity failures derived from metrics",
     },
-    "evidence": {
-        "owner": "aiharness.churn",
-        "analysis_type": "heuristic",
-        "pattern": "evidence.<check>",
-        "description": "What a comparison's movement rests on, and what changed "
-        "that the prose layer cannot rank",
-    },
     "expectation": {
         "owner": "aiharness.expectations",
         "analysis_type": "schema",
@@ -211,9 +204,6 @@ _FINDING_RULES: Dict[str, tuple] = {
     "trigger.selection.missed": ("behavioral", "warning", "a skill that should have fired did not"),
     "trigger.selection.spurious": ("behavioral", "warning", "a skill fired on a query it should not match"),
     "trigger.description.semantic-collision": ("repository", "warning", "two descriptions command the same action on the same object in the same environment"),
-    # -- Change evidence ----------------------------------------------
-    "evidence.unassessed-change": ("heuristic", "warning", "operative instructions were rewritten and the prose score did not move, so this layer cannot rank the change"),
-    "evidence.additive-only-improvement": ("heuristic", "warning", "the score rose on appended text while every existing instruction stayed as it was"),
     # -- Behavioral replay --------------------------------------------
     "behavioral.task.regressed": ("behavioral", "error", "assertion pass rate fell for this task"),
     "repo.graph.cycle": ("repository", "warning", "references form a cycle"),

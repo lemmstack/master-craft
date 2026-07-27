@@ -22,15 +22,14 @@ from __future__ import annotations
 
 from typing import List, Optional, Tuple
 
-from aiharness.churn import (
-    DEFAULT_CHURN_THRESHOLD,
-    direction_basis,
-    evidence_findings,
-    is_substantive,
-    operative_churn,
-)
-from aiharness.churn import summarize as summarize_evidence
 from aiharness.comparison import compare_resources
+from aiharness.impact import classify_change
+from aiharness.quality import (
+    ON_INCONCLUSIVE_REPORT,
+    LayerDecision,
+    QualityAssessment,
+    assess_layers,
+)
 from aiharness.detect import Resource, load_resource, resource_from_text
 from aiharness.expectations import checks_pass, run_expectation_checks
 from aiharness.findings import Finding, errors_in, sort_findings
@@ -139,6 +138,7 @@ def review_resource(
     min_score: float = 70.0,
     require_valid: bool = True,
     policy_name: str = "default",
+    on_inconclusive: str = ON_INCONCLUSIVE_REPORT,
 ) -> dict:
     """Analyze a single resource (initial creation): provider schema
     findings, heuristic scorecard, expectation checks, markdown review."""
@@ -173,12 +173,55 @@ def review_resource(
     policy = {
         "name": policy_name,
         "min_score": float(min_score),
+        "min_lint_score": float(min_score),
         "require_valid": bool(require_valid),
+        "on_inconclusive": on_inconclusive,
         "passed": not policy_failures,
         "failures": policy_failures,
     }
+    # A snapshot has no diff to classify, so the semantic layer's answer
+    # is about the resource itself: nothing here has read what it means.
+    # ``good`` therefore requires a policy that does not demand semantic
+    # assessment, which is the honest reading — this build cannot certify
+    # a resource as good on its own.
+    snapshot_layers = [
+        LayerDecision(
+            layer="schema",
+            status="fail" if schema_error_findings else "pass",
+            direction="unchanged",
+            detail=f"{len(schema_error_findings)} schema error(s)",
+        ),
+        LayerDecision(
+            layer="repository",
+            status=(
+                "fail"
+                if repository_error_findings or not card.valid
+                else "pass"
+            ),
+            direction="unchanged",
+            detail=f"{len(repository_error_findings)} repository error(s)",
+        ),
+        LayerDecision(
+            layer="lint",
+            status="pass",
+            direction="unchanged",
+            required=False,
+            detail=f"lint score {card.total:.1f}",
+        ),
+        LayerDecision(
+            layer="semantic",
+            status="inconclusive",
+            direction="inconclusive",
+            detail="no layer here assesses whether the instructions are correct",
+        ),
+    ]
+    snapshot = QualityAssessment(
+        layers=snapshot_layers, on_inconclusive=on_inconclusive
+    )
     return {
         "provider": provider_info,
+        "quality_decision": snapshot.snapshot,
+        "layers": [layer.as_dict() for layer in snapshot_layers],
         "findings": [f.as_dict() for f in findings],
         "validation_errors": [f.rule_id for f in error_findings],
         "schema_errors": [f.rule_id for f in schema_error_findings],
@@ -207,8 +250,11 @@ def evaluate_change(
     min_score: float = 70.0,
     require_valid: bool = True,
     policy_name: str = "default",
-    require_substantive_direction: bool = False,
-    churn_threshold: float = DEFAULT_CHURN_THRESHOLD,
+    on_inconclusive: str = ON_INCONCLUSIVE_REPORT,
+    require_bound_evidence: bool = False,
+    behavioral_evidence: Optional[dict] = None,
+    baseline_type: Optional[str] = None,
+    candidate_type: Optional[str] = None,
 ) -> dict:
     """Compare a baseline and candidate version of a resource.
 
@@ -231,10 +277,13 @@ def evaluate_change(
     - ``verdict`` — may CI accept the candidate? This starts from
       ``direction`` and is forced to ``degraded`` by any gate below.
 
-    ``require_substantive_direction`` refuses to call a change improved
-    when the only thing that rose the score was appended text. It is
-    opt-in because it changes an existing verdict, and a project that
-    wants the guarantee should choose it deliberately.
+    ``on_inconclusive`` decides what a policy does when a required layer
+    could not decide: ``report`` (the default) records the gap and exits
+    successfully, ``fail`` blocks. It is a real policy key, settable from
+    ``.aiharness.json`` and from ``--policy`` — its predecessor
+    ``require_substantive_direction`` was a Python keyword argument that
+    no configuration file or command line could reach, so the gate
+    everyone was pointed at could not actually be turned on.
 
     Gates, in precedence order (all force a 'degraded' verdict):
     - ``schema_failure`` — the candidate introduces provider schema
@@ -256,8 +305,12 @@ def evaluate_change(
     sides rather than only to the one loaded from disk).
     """
     logical_name = name or candidate_path or baseline_path
-    baseline = _load(baseline_path, baseline_text, logical_name, resource_type)
-    candidate = _load(candidate_path, candidate_text, logical_name, resource_type)
+    baseline = _load(
+        baseline_path, baseline_text, logical_name, baseline_type or resource_type
+    )
+    candidate = _load(
+        candidate_path, candidate_text, logical_name, candidate_type or resource_type
+    )
     context = _align_context(baseline, candidate)
     comp = compare_resources(baseline, candidate, neutral_band=neutral_band)
 
@@ -299,43 +352,39 @@ def evaluate_change(
     resolved_validation_errors = _rule_ids(resolved)
 
     checks = run_expectation_checks(candidate, spec) if spec else []
-    direction = comp.verdict.value
 
-    # What the movement rests on, computed before any gate so the reader
-    # sees the same basis whether or not policy later rejects the change.
-    # ``body``, not ``raw``: frontmatter is metadata, not an instruction.
-    # Counting its delimiters and fields put four extra lines in the
-    # denominator, which halved the reported ratio — a skill whose every
-    # step was inverted read as 50% churn — and made the threshold depend
-    # on how many frontmatter fields a resource happened to declare.
-    churn = operative_churn(baseline.body, candidate.body)
-    moved = abs(comp.unsuppressed_delta) >= neutral_band
-    authoritative_change = bool(
-        introduced_validation_errors
-        or resolved_validation_errors
-        or comp.critical_regressions
-        or comp.resolved_criticals
+    # The lexical layer's own answer, computed once and never written to
+    # again. It used to be overwritten by the authoritative gates below,
+    # so a schema regression was reported as lexical degradation and the
+    # field could not be trusted to mean what its name said.
+    lexical_direction = comp.verdict.value
+
+    impact = classify_change(
+        baseline.body,
+        candidate.body,
+        baseline.frontmatter,
+        candidate.frontmatter,
+        comparable=comp.comparable,
     )
-    basis = direction_basis(churn, moved, authoritative_change)
-    if (
-        require_substantive_direction
-        and direction == "improved"
-        and not is_substantive(basis)
-    ):
-        # The score rose on text that was appended rather than on an
-        # instruction that got better. Reporting that as an improvement is
-        # what let four boilerplate assertion lines clear a merge gate.
-        direction = "neutral"
-    evidence_layer = evidence_findings(
-        churn,
-        basis,
-        direction,
-        moved,
+    layers, gaps = assess_layers(
+        impact=impact,
+        lexical_direction=lexical_direction,
+        schema_regressions=schema_regressions,
+        repository_regressions=repository_regressions,
+        resolved_validation_errors=resolved_validation_errors,
+        critical_regressions=comp.critical_regressions,
+        resolved_criticals=comp.resolved_criticals,
         path=candidate.path,
-        churn_threshold=churn_threshold,
+        require_bound_evidence=require_bound_evidence,
+        behavioral_evidence=behavioral_evidence,
     )
-    candidate_findings = sort_findings(list(candidate_findings) + evidence_layer)
+    assessment = QualityAssessment(layers=layers, on_inconclusive=on_inconclusive)
 
+    # ``direction`` keeps its old meaning for every consumer written
+    # against it — lexical movement, promoted to 'degraded' by an
+    # authoritative regression — while the new fields separate the
+    # questions it was conflating.
+    direction = lexical_direction
     verdict = direction
     gate = None
     policy_failures: List[str] = []
@@ -381,12 +430,11 @@ def evaluate_change(
 
     payload = comp.as_dict()
     payload["direction"] = direction
-    # The same value under a name that says what it measures. ``direction``
-    # stays for every stored report and orchestrator written against it.
-    payload["lexical_direction"] = direction
-    payload["evidence"] = summarize_evidence(
-        churn, basis, evidence_layer, churn_threshold=churn_threshold
-    )
+    # The prose layer's answer, never overwritten by another layer's.
+    payload["lexical_direction"] = lexical_direction
+    payload.update(assessment.as_dict())
+    payload["impact"] = impact.as_dict()
+    payload["gaps"] = [gap.as_dict() for gap in gaps]
     payload["verdict"] = verdict
     payload["gate"] = gate
     payload["analysis_context"] = context
@@ -408,6 +456,9 @@ def evaluate_change(
     payload["checks"] = [c.as_dict() for c in checks]
     payload["policy"] = {
         "name": policy_name,
+        "on_inconclusive": on_inconclusive,
+        "require_bound_evidence": bool(require_bound_evidence),
+        "min_lint_score": float(min_score),
         "min_score": float(min_score),
         "require_valid": bool(require_valid),
         "passed": not policy_failures,
@@ -416,7 +467,7 @@ def evaluate_change(
     payload["report_markdown"] = render_comparison(
         comp, final_verdict=verdict, checks=checks or None, gate=gate,
         findings=candidate_findings or None, policy=payload["policy"],
-        direction=direction, evidence=payload["evidence"],
+        direction=direction, assessment=assessment, gaps=gaps,
     )
     return payload
 

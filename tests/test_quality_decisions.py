@@ -380,7 +380,7 @@ class TestPolicyWiring:
                     "policies": {
                         "house": {"min_lint_score": 70, "on_inconclusive": "fail"}
                     },
-                    "resources": [{"path": "skills/**", "policy": "house"}],
+                    "resources": {"skills/**": {"policy": "house"}},
                 }
             ),
             encoding="utf-8",
@@ -404,10 +404,19 @@ class TestPolicyWiring:
 
         config = tmp_path / ".aiharness.json"
         config.write_text(
-            json.dumps({"policies": {"old": {"min_score": 80}}}), encoding="utf-8"
+            json.dumps(
+                {
+                    "policies": {"old": {"min_score": 80}},
+                    "resources": {"skills/**": {"policy": "old"}},
+                }
+            ),
+            encoding="utf-8",
         )
-        policy = policy_for_path(load_config(str(config)), "anything.md")
-        assert policy["min_lint_score"] == 80.0 or policy["min_score"] == 80.0
+        policy = policy_for_path(
+            load_config(str(config)), "skills/db-restore/SKILL.md"
+        )
+        assert policy["min_lint_score"] == 80.0
+        assert policy["min_score"] == 80.0, "the old key must keep working"
 
     def test_the_effective_policy_is_in_the_payload(self):
         policy = compare(SKILL, SKILL)["policy"]

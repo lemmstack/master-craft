@@ -187,7 +187,7 @@ def reports_from_behavioral(result: Dict) -> List[ResourceReport]:
                 verdict=task.get("winner"),
                 gate="behavioral.task" if regressed else None,
                 score=round(candidate * 100, 2),
-                grade=None,
+                quality_decision=None,
                 scored=True,
                 items=items,
                 messages=messages,

@@ -1,47 +1,24 @@
-"""What changed in the instructions, independent of what the score says.
+"""Line-level diffing of two revisions.
 
-The scorecard answers "how does this text look". It cannot answer "did
-this edit change what the agent will do", and the audit in
-``semantic-evaluation-gap-plan.md`` showed what that costs: rewriting
-every step of a database-restore skill into its destructive opposite —
-skip the checksum, delete the backups first, restore over live — moved
-the weighted total by 0.3 points and reported ``neutral``. In a merge
-gate ``neutral`` is a pass, and a reviewer reads it as "nothing important
-changed".
+The decision layer this module used to feed lives in
+:mod:`aiharness.impact` now, and the classification it produced —
+percentage churn against a threshold — is gone with it: a ratio cannot
+see a one-line change, and a one-line change is how a safety rule gets
+inverted.
 
-The fix is not a cleverer metric. Any lexical rule that claimed to detect
-an inversion would be a semantic claim wearing a regex, and it would
-inherit exactly the validation problem it was meant to solve. The fix is
-to measure a second thing that *is* fully observable — the diff — and to
-report the two together:
-
-====================  ==============================  ======================
-                      score moved                     score did not move
-====================  ==============================  ======================
-instructions edited   ordinary change                 **unassessed**
-instructions only     **additive only**               formatting
-appended
-====================  ==============================  ======================
-
-The two shaded cells are the two attacks from the audit. Neither is a
-statement about meaning: "you rewrote five of five instructions and my
-score moved 0.3 points" is a fact about the edit and about this layer's
-resolution, and it is the fact a reviewer actually needs.
-
-Lines are compared after normalisation, so reflowing a paragraph or
-renumbering a list is not an edit. A removed line and an added line that
-are more than half similar are one *rewrite* rather than an unrelated
-removal and addition, which keeps a small wording fix from looking like a
-wholesale replacement.
+What survives is the mechanical part, which was never the problem.
+Comparison happens after normalisation, so reflowing a paragraph or
+renumbering a list is not an edit, and a removed line paired with a
+sufficiently similar added one is one rewrite rather than an unrelated
+removal and addition.
 """
 from __future__ import annotations
 
 import difflib
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence
+from typing import List, Optional
 
-from aiharness.findings import Finding
 from aiharness.textregions import instruction_lines
 
 #: Fraction of the baseline's operative instructions that must be
@@ -296,130 +273,3 @@ def operative_churn(baseline_text: str, candidate_text: str) -> ChurnReport:
             content_lines(baseline_text), content_lines(candidate_text)
         ),
     )
-
-
-#: What produced the movement in the score, if anything did.
-BASIS_AUTHORITATIVE = "authoritative"
-BASIS_DEFECT_RESOLUTION = "defect_resolution"
-BASIS_ADDITIVE_ONLY = "additive_only"
-BASIS_COSMETIC = "cosmetic"
-BASIS_NONE = "none"
-
-#: Bases a project can accept when it asks for a substantive change.
-#: Appending boilerplate is not on the list, which is the whole point.
-#:
-#: ``cosmetic`` is on it. A change that adds no line and removes none but
-#: still moves the score has corrected frontmatter, and there is no way to
-#: pad a score without adding something — the attacks all append, which is
-#: what ``additive_only`` catches. Leaving it off refused a repaired
-#: heading level, a fix nobody would call cosmetic in review.
-SUBSTANTIVE_BASES = frozenset(
-    {BASIS_AUTHORITATIVE, BASIS_DEFECT_RESOLUTION, BASIS_COSMETIC}
-)
-
-
-def direction_basis(
-    churn: ChurnReport,
-    moved: bool,
-    authoritative_change: bool = False,
-) -> str:
-    """Name what the movement rests on.
-
-    ``moved`` is whether the score left the neutral band at all;
-    ``authoritative_change`` whether a schema, repository, or critical
-    failure was introduced or resolved. Authoritative wins outright — it
-    is the only layer here that establishes a fact rather than a signal.
-    """
-    if authoritative_change:
-        return BASIS_AUTHORITATIVE
-    if not moved:
-        return BASIS_NONE
-    if churn.additive_only:
-        return BASIS_ADDITIVE_ONLY
-    if churn.untouched:
-        # Nothing in the body changed at all, so the score moved on
-        # frontmatter — a description added, a field corrected.
-        return BASIS_COSMETIC
-    return BASIS_DEFECT_RESOLUTION
-
-
-def is_substantive(basis: str) -> bool:
-    return basis in SUBSTANTIVE_BASES
-
-
-def evidence_findings(
-    churn: ChurnReport,
-    basis: str,
-    direction: str,
-    moved: bool,
-    path: Optional[str] = None,
-    churn_threshold: float = DEFAULT_CHURN_THRESHOLD,
-) -> List[Finding]:
-    """The findings that say what this layer could and could not judge.
-
-    Both are warnings and neither fails a gate by default. That is
-    deliberate: they report the *absence* of evidence, and a project that
-    wants absence of evidence to block a merge says so with
-    ``require_substantive_direction`` rather than having it imposed.
-    """
-    findings: List[Finding] = []
-    ratio = churn.semantic_churn_ratio
-    if ratio >= churn_threshold and not moved:
-        altered = churn.rewritten + churn.removed
-        findings.append(
-            Finding(
-                rule_id="evidence.unassessed-change",
-                severity="warning",
-                analysis_type="heuristic",
-                confidence=1.0,
-                path=path,
-                message=(
-                    f"{altered} of {churn.baseline_lines} operative "
-                    f"instruction(s) were rewritten or removed and the prose "
-                    f"score did not move; this layer has no opinion on whether "
-                    f"the change is an improvement"
-                ),
-                remediation=(
-                    "Record behavioral evidence for this change "
-                    "(aiharness behavioral), or have a human read the diff — "
-                    "the lexical score cannot rank it"
-                ),
-            )
-        )
-    if direction == "improved" and basis == BASIS_ADDITIVE_ONLY:
-        findings.append(
-            Finding(
-                rule_id="evidence.additive-only-improvement",
-                severity="warning",
-                analysis_type="heuristic",
-                confidence=1.0,
-                path=path,
-                message=(
-                    f"the score rose on {churn.added} appended line(s) while "
-                    "every existing instruction stayed exactly as it was; no "
-                    "instruction was improved"
-                ),
-                remediation=(
-                    "Treat this as unchanged, or set "
-                    "'require_substantive_direction' in the policy so an "
-                    "additive-only rise cannot report itself as an improvement"
-                ),
-            )
-        )
-    return findings
-
-
-def summarize(
-    churn: ChurnReport,
-    basis: str,
-    findings: Sequence[Finding] = (),
-    churn_threshold: float = DEFAULT_CHURN_THRESHOLD,
-) -> dict:
-    """The ``evidence`` block attached to a comparison payload."""
-    return {
-        "churn": churn.as_dict(),
-        "churn_threshold": churn_threshold,
-        "direction_basis": basis,
-        "substantive": is_substantive(basis),
-        "findings": [finding.as_dict() for finding in findings],
-    }

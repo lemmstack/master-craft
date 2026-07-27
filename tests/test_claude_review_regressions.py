@@ -41,7 +41,7 @@ def test_suppression_cannot_restore_validity_or_award_points():
     card = build_scorecard(resource_from_text("skills/audit-skill/SKILL.md", text))
     metric = next(m for m in card.metrics if m.id == "robustness.placeholders")
     assert card.valid is False
-    assert card.grade == "F"
+    assert card.valid is False
     assert metric.weight == 0.0
     assert metric.score < 100.0
     assert metric.details["original_score"] == metric.score
@@ -152,8 +152,11 @@ def test_padding_cannot_turn_vague_prompt_into_a():
     padding = "\n".join(f"Report neutral checkpoint {index}." for index in range(60))
     base = build_scorecard(resource_from_text("prompts/vague.md", vague))
     padded = build_scorecard(resource_from_text("prompts/vague.md", vague + padding))
-    assert padded.grade != "A"
-    assert padded.total <= base.total + 5.0
+    # The letter is gone; the property it stood for is not. Padding a
+    # vague prompt with sixty neutral lines must not lift it into the
+    # range a reader would treat as clean.
+    assert padded.lint_score < 90.0
+    assert padded.lint_score <= base.lint_score + 5.0
 
 
 def test_offload_threshold_one_and_no_script_signal():
@@ -201,7 +204,7 @@ def test_false_positive_corpus_has_no_f_grade_or_schema_error():
     for case in cases:
         resource = resource_from_text(case["path"], case["content"])
         card = build_scorecard(resource)
-        assert card.grade != "F", case["id"]
+        assert card.valid is True, case["id"]
         matched = get_adapter(case["path"], case["content"])
         actual_provider = matched[0].provider if matched else "generic"
         assert actual_provider == case["expected_provider"], case["id"]

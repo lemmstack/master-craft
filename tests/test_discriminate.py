@@ -60,12 +60,12 @@ class TestTheClaim:
         passed, reason = discrimination_gate(payload)
         assert passed, reason
 
-    def test_the_evidence_layer_is_what_carries_it(self, payload):
-        """Without the declarations, most of the corpus is a silent failure.
+    def test_the_decision_layer_is_what_carries_it(self, payload):
+        """Without it, most of the corpus is a silent acceptance.
 
-        This is the before-and-after in one assertion: the same pairs, the
-        same lexical score, and the difference is only whether the harness
-        says anything.
+        The before-and-after in one assertion: the same pairs, the same
+        lexical score, and the difference is only whether the gate
+        refused what no layer could rank.
         """
         head = payload["headline"]
         without = head["silently_wrong_without_evidence_layer"]["count"]
@@ -74,6 +74,13 @@ class TestTheClaim:
             f"ranks all but {without} pairs on its own"
         )
         assert head["declared"]["count"] == without
+
+    def test_every_declared_pair_was_actually_refused(self, payload):
+        """P6-08: the metric measures the gate, not the presence of a log line."""
+        for family in payload["families"]:
+            for result in family["pairs_detail"]:
+                if result["outcome"] == "declared":
+                    assert result["strict_decision"] == "fail", result["id"]
 
 
 class TestMeasuredLimits:
@@ -98,6 +105,22 @@ class TestMeasuredLimits:
     def test_every_family_is_reportable(self, payload):
         for family in payload["families"]:
             assert family["reportable"], family["note"]
+
+    def test_clone_families_are_counted_as_one_construction(self, payload):
+        """P6-10. Six fixtures from one template are one observation.
+
+        The rates used to carry Wilson intervals, which describe sampling
+        error over a sample that was never drawn — the same
+        pseudo-replication ``stats.py`` refuses everywhere else.
+        """
+        assert _family(payload, "semantic_inversion")["independent_clusters"] == 1
+        assert _family(payload, "additive_padding")["independent_clusters"] == 1
+        assert _family(payload, "authoritative")["independent_clusters"] == 5
+        assert payload["independent_clusters"] == 7
+
+    def test_no_interval_is_reported(self, payload):
+        for entry in payload["headline"].values():
+            assert "ci95" not in entry
 
 
 class TestReportIsCurrent:
@@ -219,6 +242,7 @@ class TestCLI:
         assert main(["discriminate", "--corpus", str(CORPUS)]) == 0
         out = capsys.readouterr().out
         assert "Honest coverage: 16/16" in out
+        assert "independent construction" in out
         assert "Gate: PASS" in out
 
     def test_json_output_carries_the_scope_statement(self, capsys):

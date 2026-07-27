@@ -272,7 +272,7 @@ class TestDiscoveryAndTyping:
             resource_from_text(".mcp.json", '{"mcpServers": {}}')
         )
         assert card.scored is False
-        assert card.grade == "n/a"
+        assert card.scored is False
 
 
 class TestRegistry:

@@ -99,29 +99,70 @@ def _cmd_compare(args) -> int:
             return USAGE_ERROR
         baseline_text = shown
     spec, policy = _spec_and_policy(args.config, lookup)
+    policy = _selected_policy(policy, getattr(args, "policy", None))
     result = evaluate_change(
         baseline_text=baseline_text,
         candidate_path=args.path,
         name=lookup,
         resource_type=args.type,
         spec=spec,
-        min_score=policy["min_score"],
+        min_score=policy["min_lint_score"],
         require_valid=policy["require_valid"],
         policy_name=policy["name"],
+        on_inconclusive=policy["on_inconclusive"],
+        require_bound_evidence=policy["require_bound_evidence"],
     )
     if args.json:
         _print_json(envelope("change", result))
     else:
         print(result["report_markdown"], end="")
-    fail_on = args.fail_on or policy["fail_on"]
+    if args.gap_ledger:
+        from aiharness.gaps import GapLedger
+
+        GapLedger.update_file(args.gap_ledger, result["gaps"])
+    passed = _passed_by_policy(result, policy, args.fail_on)
+    _report_result(args, lookup, result, passed)
+    return OK if passed else GATE_FAILED
+
+
+def _selected_policy(policy: dict, override: Optional[str]) -> dict:
+    """Let ``--policy NAME`` pick a built-in profile explicitly."""
+    if not override:
+        return policy
+    from aiharness.expectations import BUILTIN_POLICIES, _normalize_policy
+
+    if override not in BUILTIN_POLICIES:
+        raise SystemExit(
+            f"error: unknown policy {override!r}; known: "
+            f"{sorted(BUILTIN_POLICIES)}"
+        )
+    chosen = _normalize_policy(dict(BUILTIN_POLICIES[override]))
+    chosen["name"] = override
+    return chosen
+
+
+def _passed_by_policy(result: dict, policy: dict, fail_on_override) -> bool:
+    """One decision, shared by the exit code, the console, and the reports.
+
+    ``policy_decision`` is authoritative: it already folded in the
+    authoritative layers and whatever the policy said to do about an
+    unassessed one. ``fail_on`` still governs the lexical verdict, so a
+    project gating on prose movement keeps the behavior it configured.
+    """
+    fail_on = fail_on_override or policy["fail_on"]
+    # ``never`` is the advisory contract — "reports without ever failing" —
+    # and it predates the decision layer. Letting a policy decision
+    # override it would silently change what every advisory pipeline does.
+    if fail_on == "never":
+        return True
+    if result.get("policy_decision") == "fail":
+        return False
     failing = set()
     if fail_on != "never":
         failing.add("degraded")
     if fail_on == "mixed":
         failing.add("mixed")
-    passed = result["verdict"] not in failing
-    _report_result(args, lookup, result, passed)
-    return OK if passed else GATE_FAILED
+    return result["verdict"] not in failing
 
 
 def _cmd_check(args) -> int:
@@ -189,7 +230,7 @@ def _evaluate_new_resource(abs_path, rel, spec, cfg):
     )
     card = result["scorecard"]
     score = (
-        f"score {card['total']:.1f} (grade {card['grade']}"
+        f"lint score {card['lint_score']:.1f} (advisory"
         if card.get("scored", True)
         else "not scored (no applicable metrics"
     )
@@ -223,7 +264,7 @@ def _new_resource_report(rel, ok, line, result) -> ResourceReport:
         direction="new",
         gate=None if ok else "policy_failure",
         score=card["total"],
-        grade=card["grade"],
+        quality_decision=result.get("quality_decision"),
         scored=card.get("scored", True),
         items=items_from_result(rel, result),
         messages=[line],
@@ -240,7 +281,7 @@ def _change_report(rel, result, is_failure, line) -> ResourceReport:
         verdict=result["verdict"],
         gate=result["gate"],
         score=card["total"],
-        grade=card["grade"],
+        quality_decision=result.get("quality_decision"),
         scored=card.get("scored", True),
         items=items_from_result(rel, result),
         messages=[line],
@@ -305,7 +346,7 @@ def _report_result(args, path: str, result: dict, passed: bool) -> None:
                 verdict=result.get("verdict"),
                 gate=result.get("gate"),
                 score=card.get("total"),
-                grade=card.get("grade"),
+                quality_decision=result.get("quality_decision"),
                 scored=card.get("scored", True),
                 items=items_from_result(path, result),
             )
@@ -961,7 +1002,8 @@ def _cmd_discriminate(args) -> int:
         print(
             f"Discrimination over {payload['pairs']} labelled pair(s) "
             f"(corpus {payload['corpus_version']}, grade "
-            f"{payload['evidence_grade']})"
+            f"{payload['evidence_grade']}, "
+            f"{payload['independent_clusters']} independent construction(s))"
         )
         for family in payload["families"]:
             print(
@@ -972,10 +1014,10 @@ def _cmd_discriminate(args) -> int:
                 f"{family['silently_wrong']['count']}"
             )
         coverage = head["honest_coverage"]
-        low, high = coverage["ci95"]
         print(
             f"Honest coverage: {coverage['count']}/{payload['pairs']} "
-            f"({coverage['rate']:.0%}, 95% CI [{low:.2f}, {high:.2f}])"
+            f"({coverage['rate']:.0%}) across "
+            f"{payload['independent_clusters']} independent construction(s)"
         )
         print(f"Gate: {'PASS' if passed else 'FAIL'} — {reason}")
     return OK if passed else GATE_FAILED
@@ -1103,6 +1145,23 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["degraded", "mixed", "never"],
         default=None,
         help="override the selected policy's verdict gate",
+    )
+    p_compare.add_argument(
+        "--policy",
+        choices=["default", "strict", "advisory"],
+        default=None,
+        help=(
+            "use a built-in policy profile; 'strict' fails on a change no "
+            "layer could assess, the others report it"
+        ),
+    )
+    p_compare.add_argument(
+        "--gap-ledger",
+        metavar="PATH",
+        help=(
+            "merge this run's assessment gaps into the ledger at PATH, "
+            "creating it if absent"
+        ),
     )
     _add_common(p_compare)
     p_compare.set_defaults(func=_cmd_compare)

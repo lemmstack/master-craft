@@ -141,7 +141,9 @@ labeled good/bad prompts, but they do not validate the semantic detectors.
 | “This change introduced or resolved a covered failure.” | Supported when full Git history and symmetric context are available |
 | “Known mutation and hard-negative fixtures do not regress.” | Supported |
 | “The candidate changed behavior on these recorded tasks.” | Supported, bounded by transcript provenance and statistics |
-| “A change this layer cannot rank is declared rather than passed quietly.” | Supported — honest coverage 16/16, zero silent failures, see the [discrimination report](discrimination-report.md) |
+| “On the 16 pairs in the adversarial corpus, a change no layer could rank was refused by the strict policy rather than accepted.” | Supported — 16/16, zero silent acceptances, over 7 independent constructions. It is a corpus-bounded claim, not a general one: the corpus is constructed, several pairs are variations on one another, and no held-out sample exists |
+| “Every unrankable change is declared.” | Not supported — the claim holds for the constructions in the corpus and has not been measured on real resources |
+| “The default policy blocks an unassessed change.” | Not supported — the default reports it and records a gap; `strict` (or `on_inconclusive: fail`) is what blocks |
 | “The score proves this instruction is well written.” | Not supported |
 | “The score can tell a correct instruction from its destructive opposite.” | Not supported — measured at 0 of 6 |
 | “The harness predicts downstream agent success generally.” | Not supported |

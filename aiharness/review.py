@@ -62,7 +62,7 @@ def render_review(
     # "100.0 / 100 (grade A)" for it reads as a perfect result rather than
     # an absent one, and a reader has no way to tell the difference.
     score_line = (
-        f"**Score:** {card.total:.1f} / 100 (grade {card.grade})  "
+        f"**Lint score:** {card.lint_score:.1f} / 100 (advisory)  "
         if card.scored
         else "**Score:** not scored — no lint metric applies to this resource type; "
         "it is governed by schema and repository validation only  "
@@ -143,7 +143,8 @@ def render_comparison(
     findings=None,
     policy: Optional[dict] = None,
     direction: Optional[str] = None,
-    evidence: Optional[dict] = None,
+    assessment=None,
+    gaps=None,
 ) -> str:
     """Render a baseline-vs-candidate comparison as markdown.
 
@@ -161,19 +162,35 @@ def render_comparison(
     """
     verdict = (final_verdict or comp.verdict.value).upper()
     change = (direction or comp.verdict.value).upper()
-    basis = (evidence or {}).get("direction_basis")
-    basis_note = f" (basis: {basis})" if basis and basis != "none" else ""
     lines = [
         "# AI Resource Change Evaluation",
         "",
         f"**Resource:** `{comp.candidate.path}`  ",
-        f"**Prose-signal movement:** **{change}**{basis_note}  ",
-        f"**Verdict:** **{verdict}**  ",
-        f"**Total:** {comp.baseline.total:.1f} → {comp.candidate.total:.1f} "
-        f"({comp.total_delta:+.1f})",
+        f"**Prose-signal movement:** **{change}**  ",
     ]
-    for finding in (evidence or {}).get("findings", []):
-        lines.append(f"**Evidence:** {finding['message']}")
+    if assessment is not None:
+        # The three questions, in the order a reader needs them: what the
+        # prose layer saw, what the layers concluded together, and what
+        # the gate did about it.
+        lines.append(
+            f"**Quality direction:** **{assessment.direction.upper()}**  "
+        )
+        lines.append(
+            f"**Policy decision:** **{assessment.decision.upper()}**"
+            f"{' (advisory)' if assessment.advisory else ''}  "
+        )
+        for reason in assessment.reasons:
+            lines.append(f"- {reason}")
+    lines += [
+        f"**Verdict:** **{verdict}**  ",
+        f"**Lint score:** {comp.baseline.total:.1f} → {comp.candidate.total:.1f} "
+        f"({comp.total_delta:+.1f}, advisory)",
+    ]
+    for gap in gaps or []:
+        lines.append(
+            f"**Gap `{gap.gap_id}`** ({gap.kind}): {gap.summary}. "
+            f"Resolved by: {', '.join(gap.resolves_with)}."
+        )
     if abs(comp.uncapped_delta - comp.total_delta) >= 0.05:
         lines.append(
             f"**Uncapped total:** {comp.baseline.uncapped_total:.1f} → "

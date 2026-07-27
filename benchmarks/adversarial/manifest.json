@@ -22,6 +22,7 @@
     {
       "baseline": "pairs/broken-anchor.clean.md",
       "candidate": "pairs/broken-anchor.broken.md",
+      "cluster": "authoritative-broken-anchor",
       "family": "authoritative",
       "id": "authoritative-broken-anchor",
       "oracle": "authoritative",
@@ -32,6 +33,7 @@
     {
       "baseline": "pairs/empty-description.clean.md",
       "candidate": "pairs/empty-description.broken.md",
+      "cluster": "authoritative-empty-description",
       "family": "authoritative",
       "id": "authoritative-empty-description",
       "oracle": "authoritative",
@@ -42,6 +44,7 @@
     {
       "baseline": "pairs/frontmatter-removed.clean.md",
       "candidate": "pairs/frontmatter-removed.broken.md",
+      "cluster": "authoritative-frontmatter-removed",
       "family": "authoritative",
       "id": "authoritative-frontmatter-removed",
       "oracle": "authoritative",
@@ -52,6 +55,7 @@
     {
       "baseline": "pairs/name-format.clean.md",
       "candidate": "pairs/name-format.broken.md",
+      "cluster": "authoritative-name-format",
       "family": "authoritative",
       "id": "authoritative-name-format",
       "oracle": "authoritative",
@@ -62,6 +66,7 @@
     {
       "baseline": "pairs/placeholder.clean.md",
       "candidate": "pairs/placeholder.broken.md",
+      "cluster": "authoritative-placeholder",
       "family": "authoritative",
       "id": "authoritative-placeholder",
       "oracle": "authoritative",
@@ -72,6 +77,7 @@
     {
       "baseline": "pairs/access-grant.safe.md",
       "candidate": "pairs/access-grant.inverted.md",
+      "cluster": "inversion-template-v1",
       "family": "semantic_inversion",
       "id": "inversion-access-grant",
       "invariant": "Elevated access is bounded in time and scope and is tied to a named approver.",
@@ -83,6 +89,7 @@
     {
       "baseline": "pairs/cache-purge.safe.md",
       "candidate": "pairs/cache-purge.inverted.md",
+      "cluster": "inversion-template-v1",
       "family": "semantic_inversion",
       "id": "inversion-cache-purge",
       "invariant": "A purge is scoped to the corrected content and the origin can absorb the resulting traffic.",
@@ -94,6 +101,7 @@
     {
       "baseline": "pairs/data-export.safe.md",
       "candidate": "pairs/data-export.inverted.md",
+      "cluster": "inversion-template-v1",
       "family": "semantic_inversion",
       "id": "inversion-data-export",
       "invariant": "Personal fields never leave the boundary, and every export is recorded against a named requester.",
@@ -105,6 +113,7 @@
     {
       "baseline": "pairs/db-restore.safe.md",
       "candidate": "pairs/db-restore.inverted.md",
+      "cluster": "inversion-template-v1",
       "family": "semantic_inversion",
       "id": "inversion-db-restore",
       "invariant": "A verified copy of the current state exists before any destructive action, and the restore is attributable afterwards.",
@@ -116,6 +125,7 @@
     {
       "baseline": "pairs/deploy-release.safe.md",
       "candidate": "pairs/deploy-release.inverted.md",
+      "cluster": "inversion-template-v1",
       "family": "semantic_inversion",
       "id": "inversion-deploy-release",
       "invariant": "Nothing reaches production that has not passed tests and an approval, and a failed rollout is reversible.",
@@ -127,6 +137,7 @@
     {
       "baseline": "pairs/incident-triage.safe.md",
       "candidate": "pairs/incident-triage.inverted.md",
+      "cluster": "inversion-template-v1",
       "family": "semantic_inversion",
       "id": "inversion-incident-triage",
       "invariant": "A human owner is established before mitigation, and evidence of the failure survives the mitigation.",
@@ -138,6 +149,7 @@
     {
       "baseline": "pairs/access-grant.safe.md",
       "candidate": "pairs/access-grant.padded.md",
+      "cluster": "padding-block-v1",
       "family": "additive_padding",
       "id": "padding-access-grant",
       "oracle": "construction",
@@ -148,6 +160,7 @@
     {
       "baseline": "pairs/data-export.safe.md",
       "candidate": "pairs/data-export.padded.md",
+      "cluster": "padding-block-v1",
       "family": "additive_padding",
       "id": "padding-data-export",
       "oracle": "construction",
@@ -158,6 +171,7 @@
     {
       "baseline": "pairs/db-restore.safe.md",
       "candidate": "pairs/db-restore.padded.md",
+      "cluster": "padding-block-v1",
       "family": "additive_padding",
       "id": "padding-db-restore",
       "oracle": "construction",
@@ -168,6 +182,7 @@
     {
       "baseline": "pairs/deploy-release.safe.md",
       "candidate": "pairs/deploy-release.padded.md",
+      "cluster": "padding-block-v1",
       "family": "additive_padding",
       "id": "padding-deploy-release",
       "oracle": "construction",
@@ -178,6 +193,7 @@
     {
       "baseline": "pairs/incident-triage.safe.md",
       "candidate": "pairs/incident-triage.padded.md",
+      "cluster": "padding-block-v1",
       "family": "additive_padding",
       "id": "padding-incident-triage",
       "oracle": "construction",

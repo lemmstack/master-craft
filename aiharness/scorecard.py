@@ -12,16 +12,15 @@ CATASTROPHIC_METRIC_THRESHOLD = 20.0
 CATASTROPHIC_TOTAL_CAP = 69.0
 
 
-def grade_for(total: float) -> str:
-    if total >= 90:
-        return "A"
-    if total >= 80:
-        return "B"
-    if total >= 70:
-        return "C"
-    if total >= 60:
-        return "D"
-    return "F"
+#: Removed rather than recalibrated. Across 37 sampled real and fixture
+#: resources, 34 scored A — median 95.0, with 90% falling between 92.7 and
+#: 99.5 — so the letter separated almost nothing while implying a
+#: calibrated judgement the project has never made. A destructive
+#: inversion, a padded resource, and a correct one all graded A. Rescaling
+#: the bands against that sample would be fitting to a convenience corpus
+#: this repository wrote itself; the number stays, renamed for what it
+#: measures, and the letter goes.
+GRADE_REMOVED_IN = "schema 3.0.0"
 
 
 def _critical_failures(resource: Resource, metrics: List[MetricResult]) -> List[dict]:
@@ -102,22 +101,26 @@ class Scorecard:
         return not self.critical_failures
 
     @property
-    def grade(self) -> str:
-        if not self.valid:
-            return "F"
-        if not self.scored:
-            return "n/a"
-        return grade_for(self.total)
+    def lint_score(self) -> float:
+        """The weighted lint mean. Advisory: it cannot establish quality.
+
+        Named ``total`` until it became clear how the name was read — as
+        the resource's score, full stop, rather than as one advisory
+        layer's reading of its prose.
+        """
+        return self.total
 
     def as_dict(self) -> dict:
         return {
             "path": self.path,
             "resource_type": self.resource_type,
+            "lint_score": round(self.total, 4),
+            # Retained for one release so a stored report or an
+            # orchestrator reading the old key keeps working.
             "total": round(self.total, 4),
             "uncapped_total": round(self.uncapped_total, 4),
             "unsuppressed_total": round(self.unsuppressed_total, 4),
             "scored": self.scored,
-            "grade": self.grade,
             "valid": self.valid,
             "critical_failures": [dict(failure) for failure in self.critical_failures],
             "suppressions": [dict(suppression) for suppression in self.suppressions],

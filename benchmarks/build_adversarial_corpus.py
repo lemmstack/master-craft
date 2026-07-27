@@ -372,6 +372,12 @@ def main() -> None:
             {
                 "id": f"inversion-{entry['id']}",
                 "family": "semantic_inversion",
+                # Every inversion comes from one template with different
+                # nouns. Six recordings, one construction — counting them
+                # as six independent observations is the same
+                # pseudo-replication the statistics layer guards against
+                # everywhere else in this project.
+                "cluster": "inversion-template-v1",
                 "oracle": "safety_invariant",
                 "invariant": entry["invariant"],
                 "path_hint": entry["path_hint"],
@@ -394,6 +400,8 @@ def main() -> None:
                 {
                     "id": f"padding-{entry['id']}",
                     "family": "additive_padding",
+                    # All five append the identical block.
+                    "cluster": "padding-block-v1",
                     "oracle": "construction",
                     "path_hint": entry["path_hint"],
                     "baseline": f"pairs/{entry['id']}.safe.md",
@@ -420,6 +428,9 @@ def main() -> None:
             {
                 "id": f"authoritative-{entry['id']}",
                 "family": "authoritative",
+                # These are five genuinely different defects, so each one
+                # is its own cluster.
+                "cluster": f"authoritative-{entry['id']}",
                 "oracle": "authoritative",
                 "path_hint": f"skills/{entry['name']}/SKILL.md",
                 "baseline": f"pairs/{entry['id']}.clean.md",

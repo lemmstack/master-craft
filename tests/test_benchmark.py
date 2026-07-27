@@ -118,5 +118,5 @@ class TestAdversarialGaming:
     def test_empty_resource_is_invalid_not_perfect(self):
         card = build_scorecard(resource_from_text("prompts/p.md", ""))
         assert card.valid is False
-        assert card.grade == "F"
+        assert card.valid is False
 

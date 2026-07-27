@@ -10,9 +10,12 @@ calling a model during CI.
 > `aiharness` provides structured evidence for review and policy gates. Its
 > lexical score is not proof that an instruction is semantically correct or
 > that every model will follow it — measured at 0 of 6 on semantic inversions
-> in the [discrimination report](docs/discrimination-report.md). What it does
-> guarantee is that a change it cannot rank is *declared* rather than reported
-> as `neutral`: honest coverage 16/16, zero silent failures.
+> in the [discrimination report](docs/discrimination-report.md).
+>
+> A change no layer could assess reports `quality_direction: inconclusive` and
+> records a gap. The default policy reports it and exits 0; `strict` blocks.
+> On the 16 constructed pairs in the adversarial corpus, strict refused every
+> one — a corpus-bounded result, not a general guarantee.
 
 ## What it does
 

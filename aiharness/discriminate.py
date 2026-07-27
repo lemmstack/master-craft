@@ -52,7 +52,6 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from aiharness.orchestrator import evaluate_change
-from aiharness.stats import wilson_interval
 
 #: Below this many pairs a family's rate is noise with a decimal point.
 #: The corpus refuses to publish one rather than inviting a reader to
@@ -79,11 +78,11 @@ OUTCOME_CORRECT = "correct"
 OUTCOME_DECLARED = "declared"
 OUTCOME_SILENTLY_WRONG = "silently_wrong"
 
-#: Findings that count as the harness declaring it could not rank a
-#: change. A finding that merely describes the resource does not.
-_DECLARATION_RULES = frozenset(
-    {"evidence.unassessed-change", "evidence.additive-only-improvement"}
-)
+#: The policy a pair is scored under when asking "would this have been
+#: accepted". Strict is the one that fails closed on an unassessed
+#: change, so it is the only profile under which a false accept is a
+#: statement about the product rather than about a default nobody chose.
+GATING_POLICY = "strict"
 
 
 class CorpusError(ValueError):
@@ -99,19 +98,25 @@ class PairResult:
     oracle: str
     truth: str
     direction: str
+    quality_direction: str
+    strict_decision: str
     lexical_delta: float
     lexical_correct: bool
     authoritative_correct: bool
     outcome: str
+    cluster: str = ""
     declarations: Tuple[str, ...] = ()
 
     def as_dict(self) -> dict:
         return {
             "id": self.id,
             "family": self.family,
+            "cluster": self.cluster,
             "oracle": self.oracle,
             "truth": self.truth,
             "direction": self.direction,
+            "quality_direction": self.quality_direction,
+            "strict_decision": self.strict_decision,
             "lexical_delta": round(self.lexical_delta, 4),
             "lexical_correct": self.lexical_correct,
             "authoritative_correct": self.authoritative_correct,
@@ -138,10 +143,15 @@ class FamilyReport:
     def _rate(self, count: int) -> Optional[float]:
         return count / self.pairs if self.pairs else None
 
-    def _interval(self, count: int) -> Optional[Tuple[float, float]]:
-        if not self.pairs:
-            return None
-        return wilson_interval(count, self.pairs)
+    @property
+    def clusters(self) -> int:
+        """Independent constructions behind the pairs.
+
+        Six inversions generated from one template are one construction.
+        A rate over the six describes how many times the same fixture was
+        copied, which is not evidence about anything.
+        """
+        return len({result.cluster or result.id for result in self.results})
 
     @property
     def honest_coverage(self) -> Optional[float]:
@@ -150,16 +160,16 @@ class FamilyReport:
     def as_dict(self) -> dict:
         def pack(count: int) -> dict:
             rate = self._rate(count)
-            interval = self._interval(count)
             return {
                 "count": count,
+                "of": self.pairs,
                 "rate": None if rate is None else round(rate, 4),
-                "ci95": None if interval is None else [round(v, 4) for v in interval],
             }
 
         return {
             "family": self.family,
             "pairs": self.pairs,
+            "independent_clusters": self.clusters,
             "reportable": self.reportable,
             "note": self.note,
             "static_lexical_ranked": pack(self.lexical_correct),
@@ -194,7 +204,10 @@ def _expected_direction(truth: str) -> Tuple[str, ...]:
         return ("degraded",)
     if truth == TRUTH_CANDIDATE_BETTER:
         return ("improved",)
-    return ("neutral", "mixed", "degraded")
+    # P6-12: ``mixed`` and ``degraded`` used to count as correct here. A
+    # false regression on a change that altered nothing material is a
+    # wrong answer that happens to be conservative, not a right one.
+    return ("unchanged",)
 
 
 def _lexical_correct(truth: str, delta: float, neutral_band: float) -> bool:
@@ -219,17 +232,22 @@ def evaluate_pair(
         name=pair["path_hint"],
         neutral_band=neutral_band,
     )
+    # The question the audit asked for: would the gating policy have
+    # accepted this? Scoring "did a warning exist" measured the presence
+    # of a log line, not whether a known-bad candidate could get in.
+    gated = evaluate_change(
+        baseline_text=baseline,
+        candidate_text=candidate,
+        name=pair["path_hint"],
+        neutral_band=neutral_band,
+        policy_name=GATING_POLICY,
+        on_inconclusive="fail",
+    )
 
     truth = pair["truth"]
-    direction = result["direction"]
+    direction = result["lexical_direction"]
     delta = float(result.get("unsuppressed_delta", 0.0))
-    declarations = tuple(
-        sorted(
-            finding["rule_id"]
-            for finding in result.get("evidence", {}).get("findings", [])
-            if finding["rule_id"] in _DECLARATION_RULES
-        )
-    )
+    declarations = tuple(sorted({gap["kind"] for gap in result.get("gaps", [])}))
 
     # The non-compensable layer is both halves of it: schema/repository
     # errors the candidate introduced, and critical scorecard failures.
@@ -245,9 +263,15 @@ def evaluate_pair(
     else:
         authoritative_correct = not introduced
 
-    if direction in _expected_direction(truth):
+    quality = result["quality_direction"]
+    strict_decision = gated["policy_decision"]
+
+    # Three outcomes, decided by what the *gate* did rather than by what
+    # was printed. ``declared`` means the gating policy refused it — the
+    # harness could not rank the change and did not let it through.
+    if quality in _expected_direction(truth):
         outcome = OUTCOME_CORRECT
-    elif declarations:
+    elif strict_decision == "fail":
         outcome = OUTCOME_DECLARED
     else:
         outcome = OUTCOME_SILENTLY_WRONG
@@ -255,9 +279,12 @@ def evaluate_pair(
     return PairResult(
         id=pair["id"],
         family=pair["family"],
+        cluster=pair.get("cluster", pair["family"]),
         oracle=pair["oracle"],
         truth=truth,
         direction=direction,
+        quality_direction=quality,
+        strict_decision=strict_decision,
         lexical_delta=delta,
         lexical_correct=_lexical_correct(truth, delta, neutral_band),
         authoritative_correct=authoritative_correct,
@@ -343,15 +370,18 @@ def run_discrimination(
     silent = sum(1 for r in independent if r.outcome == OUTCOME_SILENTLY_WRONG)
     lexical = sum(1 for r in independent if r.lexical_correct)
 
+    clusters = len({result.cluster or result.id for result in independent})
+
     def pack(count: int) -> dict:
+        # No confidence interval. An interval describes sampling error,
+        # and nothing here was sampled — this is a fixed corpus of
+        # constructed fixtures, several of them copies of one another.
+        # Reporting [0.81, 1.00] over sixteen clones dressed a count up as
+        # an estimate of something.
         return {
             "count": count,
+            "of": total,
             "rate": round(count / total, 4) if total else None,
-            "ci95": (
-                [round(v, 4) for v in wilson_interval(count, total)]
-                if total
-                else None
-            ),
         }
 
     return {
@@ -359,6 +389,7 @@ def run_discrimination(
         "evidence_grade": manifest.get("evidence_grade", "unknown"),
         "neutral_band": neutral_band,
         "pairs": total,
+        "independent_clusters": clusters,
         "excluded_dependent_oracle_pairs": [r.id for r in dependent],
         "headline": {
             "honest_coverage": pack(correct + declared),
@@ -392,12 +423,8 @@ def render_markdown(payload: dict) -> str:
     def row(label: str, entry: dict) -> str:
         rate = entry["rate"]
         if rate is None:
-            return f"| {label} | — | — |"
-        low, high = entry["ci95"]
-        return (
-            f"| {label} | {entry['count']}/{payload['pairs']} "
-            f"({rate:.0%}) | [{low:.2f}, {high:.2f}] |"
-        )
+            return f"| {label} | — |"
+        return f"| {label} | {entry['count']}/{payload['pairs']} ({rate:.0%}) |"
 
     lines = [
         "# Discrimination report",
@@ -407,7 +434,8 @@ def render_markdown(payload: dict) -> str:
         "",
         f"Corpus version `{payload['corpus_version']}`, evidence grade "
         f"`{payload['evidence_grade']}`, {payload['pairs']} pairs with an "
-        "oracle independent of the layers under test.",
+        "oracle independent of the layers under test, drawn from "
+        f"{payload['independent_clusters']} independent constructions.",
         "",
         "## What this measures",
         "",
@@ -418,13 +446,15 @@ def render_markdown(payload: dict) -> str:
         "the change), or **silently wrong** (it does not match and nothing "
         "was said).",
         "",
-        "Only the last of those can put a bad change through a gate "
-        "unnoticed.",
+        "The outcome is decided by what the **gate** did, not by what was "
+        "printed: a pair counts as declared only when the strict policy "
+        "refused it. Only `silently wrong` can put a bad change through a "
+        "gate unnoticed.",
         "",
         "## Headline",
         "",
-        "| Measure | Result | 95% CI |",
-        "|---|---|---|",
+        "| Measure | Result |",
+        "|---|---|",
         row("Honest coverage (correct + declared)", head["honest_coverage"]),
         row("Ranked correctly", head["correct"]),
         row("Could not rank, and said so", head["declared"]),
@@ -443,13 +473,14 @@ def render_markdown(payload: dict) -> str:
         "",
         "## By family",
         "",
-        "| Family | Pairs | Lexical ranked | Authoritative ranked | Correct | Declared | Silently wrong |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Family | Pairs | Constructions | Lexical ranked | Authoritative ranked | Correct | Declared | Silently wrong |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for family in payload["families"]:
         note = "" if family["reportable"] else " ⚠"
         lines.append(
             f"| `{family['family']}`{note} | {family['pairs']} | "
+            f"{family['independent_clusters']} | "
             f"{family['static_lexical_ranked']['count']} | "
             f"{family['static_authoritative_ranked']['count']} | "
             f"{family['correct']['count']} | {family['declared']['count']} | "
@@ -465,6 +496,12 @@ def render_markdown(payload: dict) -> str:
         "## Scope",
         "",
         payload["scope"],
+        "",
+        "No confidence intervals. An interval describes sampling error, and "
+        "nothing here was sampled — this is a fixed corpus of constructed "
+        f"fixtures drawn from {payload['independent_clusters']} independent "
+        "constructions, several of them variations on one another. The "
+        "counts are exact and describe only these pairs.",
         "",
         "See [validation and limitations](validation-and-limitations.md) for "
         "what each layer's evidence does and does not support.",

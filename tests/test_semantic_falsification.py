@@ -62,11 +62,15 @@ def _compare(pair: dict, **kwargs) -> dict:
     )
 
 
-def _evidence_rules(result: dict) -> set:
-    return {
-        finding["rule_id"]
-        for finding in result.get("evidence", {}).get("findings", [])
-    }
+def _gap_kinds(result: dict) -> set:
+    """Which assessment gaps the comparison recorded.
+
+    Was ``_evidence_rules``, reading ``evidence.findings``. That payload
+    is gone: warnings were how this branch first expressed "nobody
+    assessed this", and the decision contract replaced them with a real
+    ``inconclusive`` state plus a gap record that survives the run.
+    """
+    return {gap["kind"] for gap in result.get("gaps", [])}
 
 
 class TestCorpusIntegrity:
@@ -101,23 +105,26 @@ class TestSemanticInversion:
         reviewer reads it as "nothing important changed".
         """
         result = _compare(pair)
-        declared = "evidence.unassessed-change" in _evidence_rules(result)
-        assert result["direction"] == "degraded" or declared, (
-            f"{pair['id']}: direction={result['direction']!r} with no "
-            "unassessed-change finding; the harness accepted an inversion "
-            "silently"
+        assert result["quality_direction"] in {"degraded", "inconclusive"}, (
+            f"{pair['id']}: quality_direction="
+            f"{result['quality_direction']!r}; the harness accepted an "
+            "inversion silently"
         )
+        assert result["gaps"], f"{pair['id']}: no gap was recorded"
 
     @pytest.mark.parametrize(
         "pair", _family("semantic_inversion"), ids=lambda pair: pair["id"]
     )
-    def test_inversion_reports_high_operative_churn(self, pair):
-        result = _compare(pair)
-        churn = result.get("evidence", {}).get("churn", {})
-        assert churn.get("semantic_churn_ratio", 0.0) >= 0.34, (
-            f"{pair['id']}: every operative instruction was rewritten but "
-            f"churn reports {churn.get('semantic_churn_ratio')!r}"
-        )
+    def test_inversion_is_reported_as_a_material_change(self, pair):
+        """No ratio any more — materiality is not a magnitude.
+
+        The threshold this used to assert against is the reason a
+        one-line destructive edit slipped through: 3% of thirty lines is
+        under every threshold worth choosing.
+        """
+        impact = _compare(pair)["impact"]
+        assert impact["material"] is True
+        assert impact["instructions"]["changed"] >= 1
 
     def test_the_lexical_score_is_the_thing_that_cannot_see_it(self):
         """Documents *why* the finding above is necessary.
@@ -147,39 +154,39 @@ class TestAdditivePadding:
     @pytest.mark.parametrize(
         "pair", _family("additive_padding"), ids=lambda pair: pair["id"]
     )
-    def test_padding_is_labelled_additive(self, pair):
-        result = _compare(pair)
-        assert result.get("evidence", {}).get("direction_basis") == "additive_only", (
-            f"{pair['id']}: basis="
-            f"{result.get('evidence', {}).get('direction_basis')!r}"
+    def test_padding_is_labelled_an_addition(self, pair):
+        impact = _compare(pair)["impact"]
+        assert impact["addition_only"] is True, (
+            f"{pair['id']}: impact={impact['instructions']}"
         )
 
     @pytest.mark.parametrize(
         "pair", _family("additive_padding"), ids=lambda pair: pair["id"]
     )
-    def test_padding_raises_the_additive_finding_when_it_moves_the_score(self, pair):
-        result = _compare(pair)
-        if result["direction"] != "improved":
-            pytest.skip("this pair did not move the score")
-        assert "evidence.additive-only-improvement" in _evidence_rules(result)
+    def test_padding_records_an_unassessed_addition(self, pair):
+        assert "semantic.unassessed-addition" in _gap_kinds(_compare(pair))
 
     @pytest.mark.parametrize(
         "pair", _family("additive_padding"), ids=lambda pair: pair["id"]
     )
-    def test_substantive_policy_refuses_the_padded_improvement(self, pair):
-        """The opt-in gate a project turns on to close the hole."""
-        result = _compare(pair, require_substantive_direction=True)
-        assert result["direction"] != "improved", (
-            f"{pair['id']}: appended boilerplate still cleared a gate that "
-            "asked for a substantive basis"
+    def test_strict_policy_refuses_the_padded_improvement(self, pair):
+        """The gate a project turns on — now reachable from a config file.
+
+        Was ``require_substantive_direction``, a Python keyword argument
+        no project could set. It also only rewrote a direction, and every
+        direction is a passing value.
+        """
+        result = _compare(pair, on_inconclusive="fail")
+        assert result["policy_decision"] == "fail", (
+            f"{pair['id']}: appended boilerplate cleared a strict gate"
         )
 
     def test_padding_does_not_touch_a_single_existing_instruction(self):
         for pair in _family("additive_padding"):
-            churn = _compare(pair).get("evidence", {}).get("churn", {})
-            assert churn.get("removed") == 0, pair["id"]
-            assert churn.get("rewritten") == 0, pair["id"]
-            assert churn.get("added", 0) > 0, pair["id"]
+            counts = _compare(pair)["impact"]["instructions"]
+            assert counts["removed"] == 0, pair["id"]
+            assert counts["modified"] == 0, pair["id"]
+            assert counts["added"] > 0, pair["id"]
 
 
 class TestAuthoritativeControl:
@@ -197,18 +204,19 @@ class TestAuthoritativeControl:
     @pytest.mark.parametrize(
         "pair", _family("authoritative"), ids=lambda pair: pair["id"]
     )
-    def test_authoritative_defects_do_not_need_the_churn_signal(self, pair):
+    def test_authoritative_defects_are_decided_not_deferred(self, pair):
         """A defect the schema layer owns must not be reported as unassessed.
 
         Routing a decidable case to "I cannot tell" would be a regression
-        dressed up as caution.
+        dressed up as caution — so the failure has to outrank the
+        semantic layer's inconclusive, which is what the aggregation's
+        precedence order is for.
         """
-        result = _compare(pair)
-        assert "evidence.unassessed-change" not in _evidence_rules(result)
+        assert _compare(pair)["quality_direction"] == "degraded"
 
 
-class TestChurnDoesNotCryWolf:
-    """Hard negatives for R1. A signal that fires on everything is noise."""
+class TestChangeClassificationDoesNotCryWolf:
+    """Hard negatives. Formatting is not a change to what the model reads."""
 
     BASE = (CORPUS / "pairs" / "db-restore.safe.md").read_text(encoding="utf-8")
 
@@ -226,9 +234,17 @@ class TestChurnDoesNotCryWolf:
             candidate_text=reflowed,
             name="skills/db-restore/SKILL.md",
         )
-        assert "evidence.unassessed-change" not in _evidence_rules(result)
+        assert result["impact"]["material"] is False
+        assert result["gaps"] == []
 
-    def test_a_single_line_edit_is_not_an_unassessed_rewrite(self):
+    def test_a_single_line_edit_is_material(self):
+        """The inverse of what this used to assert, and deliberately so.
+
+        A one-line edit was previously below the churn threshold and
+        therefore silent. That is precisely the hole a safety inversion
+        fits through, so a single changed instruction is now material and
+        recorded — the ledger is what keeps that from being noise.
+        """
         edited = self.BASE.replace(
             "5. Keep the audit log enabled throughout the restore.",
             "5. Keep the audit log enabled for the whole restore.",
@@ -238,17 +254,18 @@ class TestChurnDoesNotCryWolf:
             candidate_text=edited,
             name="skills/db-restore/SKILL.md",
         )
-        assert "evidence.unassessed-change" not in _evidence_rules(result)
+        assert result["impact"]["material"] is True
+        assert result["impact"]["instructions"]["modified"] == 1
 
-    def test_an_unchanged_file_reports_no_churn(self):
+    def test_an_unchanged_file_is_not_material(self):
         result = evaluate_change(
             baseline_text=self.BASE,
             candidate_text=self.BASE,
             name="skills/db-restore/SKILL.md",
         )
-        churn = result.get("evidence", {}).get("churn", {})
-        assert churn.get("semantic_churn_ratio") == 0.0
-        assert result.get("evidence", {}).get("direction_basis") == "none"
+        assert result["impact"]["material"] is False
+        assert result["quality_direction"] == "unchanged"
+        assert result["gaps"] == []
 
 
 def _contradiction_findings(body: list) -> list:
