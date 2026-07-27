@@ -7,6 +7,8 @@ review heuristics, enforces project policy, measures whether the right skill
 loads, and replays recorded behavioral and agent-trace evaluations without
 calling a model during CI.
 
+> **Canonical product contract:** [`PROJECT_GOALS.md`](PROJECT_GOALS.md). All plans, reviews, implementation work, and release claims should be evaluated against it until its definition of done is proven.
+
 > `aiharness` provides structured evidence for review and policy gates. Its
 > lexical score is not proof that an instruction is semantically correct or
 > that every model will follow it — measured at 0 of 6 on semantic inversions
