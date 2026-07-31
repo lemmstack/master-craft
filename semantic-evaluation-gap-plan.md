@@ -426,13 +426,12 @@ the release skill, with `partial` deliberately counted as unbound:
 | `trigger-release-validation` | stated | unbound | no implementation block — presence only |
 | `action-run-validation-script` | stated | **bound** | `offload.py` resolves the script |
 | `reference-rollback-conditional` | stated | **bound** | `repograph.py` resolves the edge |
-| `tool-read-bash-only` | stated | partial | `allowed-tools` is declared; body usage is not cross-checked against it |
 | `success-validation-passes` | unstated | unbound | no implementation block — presence only |
 
-`purpose_coverage: 2/6 = 0.33`. Four of six clauses force `inconclusive` on any
-change that touches them. Under the advisory default that reports rather than
-blocks, so the degradation is visible without being obstructive — but it is an
-honest statement that most of this skill's declared purpose is currently
+`purpose_coverage: 2/5 = 0.40`. Three of five clauses force `inconclusive` on
+any change that touches them. Under the advisory default that reports rather
+than blocks, so the degradation is visible without being obstructive — but it
+is an honest statement that most of this skill's declared purpose is currently
 unverifiable, which is exactly what the number is for.
 
 Two consequences for PR B. Binding needs a checker registry keyed on
@@ -440,8 +439,55 @@ Two consequences for PR B. Binding needs a checker registry keyed on
 than to an error. And clause↔change attribution needs real spans, which is why
 6.2's span discipline has to land before 6.3 can be implemented.
 
-### 6.5 Still open
+### 6.5 `allowed-tools` is not a purpose clause
 
-Where the first contract comes from — hand-authored, LLM-drafted and then
-frozen, or deferred — is undecided. It is a process question about provenance,
-not a schema question, so it does not block the shape above.
+The first draft of this contract had a `tool` clause — "only Read and Bash are
+permitted" — sourced from the skill's own `allowed-tools` frontmatter. Checking
+§6 against `PROJECT_GOALS.md` caught it.
+
+G-04 requires three distinct authorities, and a permission boundary belongs to
+the **ConstraintContract**, not the PurposeContract. Invariant 3 says the
+evaluated resource cannot redefine its own external constraints. A purpose
+clause read out of the resource's own frontmatter does exactly that: a skill
+could widen its tool access and the contract would faithfully record the
+widening as its purpose, with the harness reporting alignment.
+
+So the clause is gone from the table above, and the binding probe deliberately
+registers no `tool_allowlist` checker. The right check is conformance of the
+resource *to* a constraint authority, which is a different contract and a
+different PR.
+
+This is also why `implementation` blocks must not be able to name arbitrary
+external requirements. Anything a resource can assert about itself is purpose;
+anything it must satisfy regardless of what it says is constraint.
+
+### 6.6 Where this leaves PR #6's vocabulary
+
+Recording these decisions against the canonical goals surfaced a naming gap
+that is not a §6 issue but should not stay unwritten. `PROJECT_GOALS.md`
+specifies a decision vocabulary PR #6 does not implement:
+
+| G-01 / G-02 | implemented in `quality.py` |
+|---|---|
+| `workmanship_decision`, `goal_attainment_decision` | one `quality_decision` |
+| `policy_decision = pass \| fail \| report_only` | `pass \| fail \| inconclusive` |
+| `performance_direction`, with `equivalent` | `quality_direction`, with `unchanged` |
+| `claim_scope` | absent |
+
+The `unchanged`/`equivalent` split is the one with teeth. G-02 says lexically
+unchanged text is not proof of behavioral equivalence, and A-08 requires
+`inconclusive` rather than `equivalent` for an underpowered result. PR #6's
+`unchanged` is a lexical statement and is not claiming equivalence, so the
+behaviour is conformant and the *name* is the collision — but a field named
+`unchanged` sitting where G-07 expects a preregistered equivalence claim is a
+misreading waiting to happen. Splitting `quality_decision` in two and adding
+`claim_scope` are real schema changes; they belong in their own PR, not in a
+purpose-contract one.
+
+### 6.7 Still open
+
+Where the first contract comes from — hand-authored, model-drafted and then
+frozen, or deferred — is undecided, and `PROJECT_GOALS.md` independently lists
+it as owner-driven decision #2 while G-04 requires that no contract be treated
+as approved merely because it exists. It is a process question about
+provenance, not a schema question, so it does not block the shape above.
