@@ -319,7 +319,7 @@ starting point: **42 failing, 25 passing**.
 | 3 | Contradiction v2, trigger semantic collision + coverage | Hard negatives stay clean | 10/10 contradiction cases, 10/10 catalog cases |
 | 4 | Wording corrections (R6) | Docs and code agree | done |
 | 5 | `discriminate.py` + frozen corpus + committed report | Report regenerates byte-identically; headline pinned by a test | honest coverage 16/16, 0 silent failures |
-| 6 | CI wiring | Full suite green, ≥90% branch coverage held | 1,353 tests, 93.49%, ruff and mypy clean |
+| 6 | CI wiring | Full suite green, ≥90% branch coverage held | 1,392 tests, 92.64%, ruff and mypy clean |
 
 ### The two attacks, after
 
@@ -350,3 +350,98 @@ The score still cannot rank either one. That was never the thing to fix.
   evidence gap (F25 in the PR #4 audit).
 - It does not recalibrate metric weights or floors (G09). That change needs the
   numbers R7 produces, and it is a breaking change to committed policies.
+
+## 6. Purpose contract: decisions taken
+
+Nothing in this section is implemented. It records the schema decisions made
+while hand-authoring a contract for `benchmarks/corpus/integration/skills/release/`,
+so that PR B starts from a settled shape rather than relitigating it. The
+walkthrough is what produced them: writing one contract by hand surfaced two
+defects in that skill no layer can currently see — it states no trigger
+condition and no success criterion — and three tiers of checkability.
+
+### 6.1 Clause identity — author slug plus statement hash
+
+A clause's `id` is an author-assigned slug, validated unique at load. A
+separate `statement_sha256` records the normalised statement.
+
+The alternative worth naming is deriving the id from the statement, the way
+`Gap.gap_id` already hashes `(kind, path, subject)`. It is rejected here for a
+specific reason: every reword would mint a new clause, so a clause going
+fail→pass because someone clarified a sentence would be indistinguishable from
+that clause being deleted and a different one added. Deterministic fail→pass
+evidence is the entire reason the contract exists, and content-derived ids
+destroy it.
+
+Carrying both fields means `purpose diff` can separate *this clause was
+reworded* from *this clause was replaced*, which a bare slug cannot.
+
+### 6.2 The contract is a specification, not a description
+
+Clauses may state what a resource is supposed to do, whether or not it says so.
+Each carries `status: stated | unstated`. An `unstated` clause is a standing
+gap; the remedy is to edit the resource until the same clause reads `stated`,
+and that transition is itself the improvement evidence.
+
+The draft contract that prompted this had a clause whose statement was
+`"UNSTATED — the resource never says what a successful validation looks like"`.
+That is a complaint occupying the slot where a specification belongs. Under
+this decision it becomes a real statement — "validation succeeds when the
+script exits 0 and every manifest checksum matches" — marked `unstated`, with
+a null span. The resource can then be edited to satisfy it, and the flip is
+observable.
+
+One guardrail makes this safe: **an `unstated` clause never counts as bound
+coverage, and always emits a gap.** Without it, the contract becomes a place to
+record aspirations that nothing checks.
+
+### 6.3 Coverage does not gate on a fraction; unbound clauses force `inconclusive`
+
+There is no `min_bound_clause_fraction`. An unbound clause contributes no
+positive evidence, and any change touching one forces `quality_decision =
+inconclusive` for that change — the same non-compensable rule `assess_layers`
+already applies everywhere else.
+
+A coverage floor was the obvious design and it is the wrong one. The cheapest
+way to raise `bound / total` is to delete the clauses that are hard to check,
+which is the padding attack (G02) with the sign flipped. The per-clause rule
+closes it by construction: deleting a clause is itself a change touching an
+unbound clause, so it lands on `inconclusive` rather than improving anything.
+The fraction is still reported, as a number nothing gates on.
+
+### 6.4 `bound` is computed, never authored
+
+This fell out of 6.3 and is the load-bearing part. If a contract could declare
+`bound: true` beside a clause, the field would be a claim about the harness
+made by the author of the thing under test, and a contract could assert its own
+verifiability.
+
+So authors declare `implementation` — what they claim about the world — and the
+harness decides whether any checker consumes that declaration. Measured against
+the release skill, with `partial` deliberately counted as unbound:
+
+| clause | status | bound | what decides it |
+|---|---|---|---|
+| `job-validate-release` | stated | unbound | no implementation block — presence only |
+| `trigger-release-validation` | stated | unbound | no implementation block — presence only |
+| `action-run-validation-script` | stated | **bound** | `offload.py` resolves the script |
+| `reference-rollback-conditional` | stated | **bound** | `repograph.py` resolves the edge |
+| `tool-read-bash-only` | stated | partial | `allowed-tools` is declared; body usage is not cross-checked against it |
+| `success-validation-passes` | unstated | unbound | no implementation block — presence only |
+
+`purpose_coverage: 2/6 = 0.33`. Four of six clauses force `inconclusive` on any
+change that touches them. Under the advisory default that reports rather than
+blocks, so the degradation is visible without being obstructive — but it is an
+honest statement that most of this skill's declared purpose is currently
+unverifiable, which is exactly what the number is for.
+
+Two consequences for PR B. Binding needs a checker registry keyed on
+`implementation.kind`, and an unregistered kind must resolve to unbound rather
+than to an error. And clause↔change attribution needs real spans, which is why
+6.2's span discipline has to land before 6.3 can be implemented.
+
+### 6.5 Still open
+
+Where the first contract comes from — hand-authored, LLM-drafted and then
+frozen, or deferred — is undecided. It is a process question about provenance,
+not a schema question, so it does not block the shape above.
