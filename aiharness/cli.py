@@ -43,6 +43,7 @@ from aiharness.report.model import (
     items_from_result,
 )
 from aiharness.discriminate import MIN_PAIRS_PER_FAMILY
+from aiharness.bundle import INTEGRITY_SCOPE, build_bundle
 from aiharness.summary import build_summary, gate_decision, render_text
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
@@ -129,6 +130,13 @@ def _cmd_compare(args) -> int:
         from aiharness.gaps import GapLedger
 
         GapLedger.update_file(args.gap_ledger, result["gaps"])
+    if getattr(args, "bundle", None):
+        build_bundle(
+            result,
+            kind="change",
+            baseline_text=baseline_text,
+            candidate_text=Path(args.path).read_text(encoding="utf-8"),
+        ).write(args.bundle)
     passed = _passed_by_policy(result, policy, args.fail_on)
     _report_result(args, lookup, result, passed)
     return OK if passed else GATE_FAILED
@@ -163,6 +171,32 @@ def _passed_by_policy(result: dict, policy: dict, fail_on_override) -> bool:
         gate_decision(result, fail_on_override or policy["fail_on"])["decision"]
         != "fail"
     )
+
+
+def _cmd_verify(args) -> int:
+    """Re-verify a result bundle offline.
+
+    Exits 2 on a bundle that cannot be read and 1 on one that verifies
+    badly. The distinction matters to a reviewer: the first is their
+    mistake, the second is a finding.
+    """
+    from aiharness.bundle import BundleError, verify_bundle
+
+    try:
+        result = verify_bundle(args.path)
+    except BundleError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+    if args.json:
+        _print_json(envelope("verification", {"result": result.as_dict()}))
+    else:
+        print("OK" if result.ok else "FAILED")
+        print(f"  entries checked: {result.entries_checked}")
+        print(f"  bundle sha256:   {result.bundle_sha256}")
+        for failure in result.failures:
+            print(f"  - {failure}")
+        print(f"  scope: {INTEGRITY_SCOPE}")
+    return OK if result.ok else GATE_FAILED
 
 
 def _cmd_check(args) -> int:
@@ -1172,8 +1206,24 @@ def build_parser() -> argparse.ArgumentParser:
             "creating it if absent"
         ),
     )
+    p_compare.add_argument(
+        "--bundle",
+        metavar="PATH",
+        help=(
+            "write a portable result bundle to PATH: the decision plus the "
+            "inputs it was computed from, re-checkable offline with "
+            "`aiharness verify`"
+        ),
+    )
     _add_common(p_compare)
     p_compare.set_defaults(func=_cmd_compare)
+
+    p_verify = sub.add_parser(
+        "verify", help="re-check a result bundle offline"
+    )
+    p_verify.add_argument("path", help="bundle written by `compare --bundle`")
+    p_verify.add_argument("--json", action="store_true", help="emit JSON")
+    p_verify.set_defaults(func=_cmd_verify)
 
     p_check = sub.add_parser("check", help="run declared expectation checks")
     p_check.add_argument("path")

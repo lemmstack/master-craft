@@ -77,6 +77,7 @@ KINDS = (
     "determinism",
     "discrimination",
     "rules",
+    "verification",
 )
 
 

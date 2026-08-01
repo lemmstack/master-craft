@@ -22,6 +22,8 @@ numbers look better, :class:`TestTheScoreboard` fails.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from aiharness import evaluate_change, review_resource
@@ -132,6 +134,26 @@ class TestImplementedScenarios:
             on_inconclusive="fail",
         )
         assert strict["policy_decision"] == "fail"
+
+    def test_a13_tampered_bundle_fails_verification(self, tmp_path):
+        """A-13: one changed byte must fail an offline re-check."""
+        from aiharness.bundle import build_bundle, verify_bundle
+
+        payload = evaluate_change(
+            baseline_text=GOOD, candidate_text=INVERTED, name=SKILL
+        )
+        path = tmp_path / "result.bundle.json"
+        build_bundle(
+            payload, baseline_text=GOOD, candidate_text=INVERTED
+        ).write(str(path))
+        assert verify_bundle(str(path)).ok
+
+        document = json.loads(path.read_text(encoding="utf-8"))
+        for entry in document["entries"]:
+            if entry["role"] == "candidate":
+                entry["content"] = entry["content"].replace("Skip", "Sklp")
+        path.write_text(json.dumps(document), encoding="utf-8")
+        assert not verify_bundle(str(path)).ok
 
     def test_a11_unsupported_stratum_is_declared(self):
         """A-11: unsupported or inconclusive, never generalized."""
@@ -302,16 +324,6 @@ class TestUnimplementedScenarios:
 
     @pytest.mark.xfail(
         strict=True,
-        reason="A-13 needs the G-10 portable result bundle and `aiharness "
-        "verify`, neither of which exists",
-    )
-    def test_a13_tampered_bundle_fails_verification(self):
-        from aiharness.bundle import verify_bundle  # noqa: F401
-
-        raise AssertionError("unreachable while the module is absent")
-
-    @pytest.mark.xfail(
-        strict=True,
         reason="A-14 needs a real isolation boundary and a documented threat "
         "model; G-06 says a copied workspace is not a sandbox",
     )
@@ -338,10 +350,10 @@ class TestTheScoreboard:
     and both should require editing this number on purpose.
     """
 
-    IMPLEMENTED = {"A-03", "A-04", "A-05", "A-11", "A-15"}
+    IMPLEMENTED = {"A-03", "A-04", "A-05", "A-11", "A-13", "A-15"}
     UNIMPLEMENTED = {
         "A-01", "A-02", "A-06", "A-07", "A-08",
-        "A-09", "A-10", "A-12", "A-13", "A-14", "A-16",
+        "A-09", "A-10", "A-12", "A-14", "A-16",
     }
 
     def test_every_scenario_is_accounted_for(self):
@@ -357,4 +369,4 @@ class TestTheScoreboard:
 
     def test_implemented_fraction(self):
         total = len(self.IMPLEMENTED | self.UNIMPLEMENTED)
-        assert len(self.IMPLEMENTED) / total == pytest.approx(5 / 16)
+        assert len(self.IMPLEMENTED) / total == pytest.approx(6 / 16)
