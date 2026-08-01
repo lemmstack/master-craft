@@ -60,7 +60,7 @@ class ResourceReport:
     verdict: Optional[str] = None
     gate: Optional[str] = None
     score: Optional[float] = None
-    grade: Optional[str] = None
+    quality_decision: Optional[str] = None
     scored: bool = True
     items: List[ReportItem] = field(default_factory=list)
     messages: List[str] = field(default_factory=list)
@@ -74,7 +74,7 @@ class ResourceReport:
             "verdict": self.verdict,
             "gate": self.gate,
             "score": self.score,
-            "grade": self.grade,
+            "quality_decision": self.quality_decision,
             "scored": self.scored,
             "messages": list(self.messages),
             "findings": [

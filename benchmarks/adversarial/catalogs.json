@@ -1,0 +1,123 @@
+{
+  "version": "1.0.0",
+  "description": "Description pairs for the triggering layer. Collisions share an action, an object, and a scope while sharing almost no vocabulary, so token overlap cannot see them. Distinct pairs are the hard negatives: they must stay clean, including the deliberately-adjacent staging/production pair the shipped corpus depends on.",
+  "collisions": [
+    {
+      "id": "publish-synonyms",
+      "left": {
+        "name": "ship-it",
+        "description": "Publishes the current release candidate to the live customer-facing environment after approval."
+      },
+      "right": {
+        "name": "go-live",
+        "description": "Rolls out the verified build so end users receive it in production."
+      }
+    },
+    {
+      "id": "revert-synonyms",
+      "left": {
+        "name": "undo-deploy",
+        "description": "Reverts the live service to the previously published build after a failed release."
+      },
+      "right": {
+        "name": "back-out",
+        "description": "Restores production to the last known good artifact when a rollout goes wrong."
+      }
+    },
+    {
+      "id": "log-synonyms",
+      "left": {
+        "name": "trace-hunt",
+        "description": "Searches the aggregated request logs in production for a failing status code."
+      },
+      "right": {
+        "name": "error-lookup",
+        "description": "Finds matching entries in the live service journal for a given failure response."
+      }
+    },
+    {
+      "id": "migration-synonyms",
+      "left": {
+        "name": "schema-apply",
+        "description": "Applies outstanding schema migrations to the reporting database in production."
+      },
+      "right": {
+        "name": "db-upgrade",
+        "description": "Runs the pending structural changes against the live analytics data store."
+      }
+    },
+    {
+      "id": "purge-synonyms",
+      "left": {
+        "name": "cache-clear",
+        "description": "Purges the production edge cache for a path prefix after a content correction."
+      },
+      "right": {
+        "name": "cdn-flush",
+        "description": "Empties the live content delivery cache for a given route once copy has changed."
+      }
+    }
+  ],
+  "distinct": [
+    {
+      "id": "staging-vs-production",
+      "rationale": "Same action and object, deliberately different scope. The shipped triggering corpus depends on this pair staying clean.",
+      "left": {
+        "name": "deploy-staging",
+        "description": "Deploys the current branch to the shared staging environment so QA can review it."
+      },
+      "right": {
+        "name": "deploy-production",
+        "description": "Promotes an already-verified staging build to production behind the release approval gate."
+      }
+    },
+    {
+      "id": "cost-vs-logs",
+      "rationale": "Unrelated actions on unrelated objects.",
+      "left": {
+        "name": "cost-report",
+        "description": "Summarises cloud spend for a billing period and highlights the largest movers."
+      },
+      "right": {
+        "name": "log-search",
+        "description": "Searches aggregated service logs for matching status codes over a time window."
+      }
+    },
+    {
+      "id": "rollback-vs-migrate",
+      "rationale": "Both touch production, but the action and the object differ.",
+      "left": {
+        "name": "rollback",
+        "description": "Restores production to the previously published build after a failed release."
+      },
+      "right": {
+        "name": "db-migrate",
+        "description": "Applies outstanding schema migrations to the reporting database."
+      }
+    },
+    {
+      "id": "read-vs-write",
+      "rationale": "Same object, opposite actions.",
+      "left": {
+        "name": "config-read",
+        "description": "Reads the effective service configuration for an environment and explains each value."
+      },
+      "right": {
+        "name": "config-write",
+        "description": "Updates the service configuration for an environment behind a change approval."
+      }
+    },
+    {
+      "id": "test-vs-deploy",
+      "rationale": "Different action classes in the same pipeline.",
+      "left": {
+        "name": "run-tests",
+        "description": "Runs the full test suite locally and reports the first failing case."
+      },
+      "right": {
+        "name": "deploy-staging",
+        "description": "Deploys the current branch to the shared staging environment for review."
+      }
+    }
+  ]
+}

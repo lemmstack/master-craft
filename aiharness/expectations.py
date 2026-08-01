@@ -134,7 +134,21 @@ KNOWN_CONFIG_KEYS = frozenset(
         "policies",
     }
 )
-KNOWN_POLICY_KEYS = frozenset({"min_score", "fail_on", "require_valid"})
+# ``min_lint_score`` is the current name; ``min_score`` remains accepted
+# so a committed config keeps working, and is normalized to the new name
+# on load. ``on_inconclusive`` is what makes the decision layer reachable
+# from a project — it existed only as a Python keyword argument before,
+# so the gate everyone was told to turn on could not be turned on.
+KNOWN_POLICY_KEYS = frozenset(
+    {
+        "min_score",
+        "min_lint_score",
+        "fail_on",
+        "require_valid",
+        "on_inconclusive",
+        "require_bound_evidence",
+    }
+)
 MAX_REGEX_LENGTH = 500
 REGEX_TIMEOUT_SECONDS = 0.05
 
@@ -142,9 +156,33 @@ REGEX_TIMEOUT_SECONDS = 0.05
 # gates. "advisory" reports without ever failing; "strict" also fails on
 # mixed verdicts. Projects can add their own under config "policies".
 BUILTIN_POLICIES = {
-    "default": {"min_score": 70.0, "fail_on": "degraded", "require_valid": True},
-    "strict": {"min_score": 85.0, "fail_on": "mixed", "require_valid": True},
-    "advisory": {"min_score": 0.0, "fail_on": "never", "require_valid": False},
+    # ``on_inconclusive`` defaults to reporting rather than failing. The
+    # semantic layer that would resolve an inconclusive does not exist
+    # yet, so failing every material edit would block work nobody can
+    # unblock. What keeps that honest is the gap ledger: each one is
+    # recorded with a stable id and what would close it, so the backlog
+    # is countable instead of scrolling past in a log.
+    "default": {
+        "min_lint_score": 70.0,
+        "fail_on": "degraded",
+        "require_valid": True,
+        "on_inconclusive": "report",
+        "require_bound_evidence": False,
+    },
+    "strict": {
+        "min_lint_score": 85.0,
+        "fail_on": "mixed",
+        "require_valid": True,
+        "on_inconclusive": "fail",
+        "require_bound_evidence": True,
+    },
+    "advisory": {
+        "min_lint_score": 0.0,
+        "fail_on": "never",
+        "require_valid": False,
+        "on_inconclusive": "report",
+        "require_bound_evidence": False,
+    },
 }
 
 
@@ -370,10 +408,23 @@ def load_config(path: str) -> HarnessConfig:
                 f"{path}: policies[{policy_name!r}]: fail_on must be "
                 "'degraded', 'mixed', or 'never'"
             )
-        if "min_score" in policy:
-            _validate_score(
-                policy["min_score"],
-                f"{path}: policies[{policy_name!r}].min_score",
+        for score_key in ("min_score", "min_lint_score"):
+            if score_key in policy:
+                _validate_score(
+                    policy[score_key],
+                    f"{path}: policies[{policy_name!r}].{score_key}",
+                )
+        if policy.get("on_inconclusive") not in (None, "fail", "report"):
+            raise ValueError(
+                f"{path}: policies[{policy_name!r}]: on_inconclusive must be "
+                "'fail' or 'report'"
+            )
+        if "require_bound_evidence" in policy and not isinstance(
+            policy["require_bound_evidence"], bool
+        ):
+            raise ValueError(
+                f"{path}: policies[{policy_name!r}].require_bound_evidence "
+                "must be a boolean"
             )
         if "require_valid" in policy and not isinstance(
             policy["require_valid"], bool
@@ -410,14 +461,38 @@ def policy_for_path(config: HarnessConfig, path: str) -> dict:
     all_policies = {**BUILTIN_POLICIES, **config.policies}
     spec = spec_for_path(config, path)
     if spec and spec.get("policy"):
+        declared = all_policies[spec["policy"]]
         base = dict(BUILTIN_POLICIES["default"])
-        base.update(all_policies[spec["policy"]])
+        # A profile that declares only the old ``min_score`` must not be
+        # overruled by the default profile's ``min_lint_score``, which the
+        # merge would otherwise leave in place.
+        if "min_score" in declared and "min_lint_score" not in declared:
+            base.pop("min_lint_score", None)
+        base.update(declared)
         base["name"] = spec["policy"]
-        return base
+        return _normalize_policy(base)
     base = dict(BUILTIN_POLICIES["default"])
-    base["min_score"] = config.new_resource_min_score
+    base["min_lint_score"] = config.new_resource_min_score
     base["name"] = "default"
-    return base
+    return _normalize_policy(base)
+
+
+def _normalize_policy(policy: dict) -> dict:
+    """Settle the ``min_score`` / ``min_lint_score`` alias, both ways.
+
+    A config written against either name resolves to the same number, and
+    both keys are present in the result so a caller reading the old name
+    keeps working for one release.
+    """
+    resolved = dict(policy)
+    if "min_score" in policy and "min_lint_score" not in policy:
+        resolved["min_lint_score"] = float(policy["min_score"])
+    resolved.setdefault("min_lint_score", BUILTIN_POLICIES["default"]["min_lint_score"])
+    resolved["min_score"] = float(resolved["min_lint_score"])
+    resolved["min_lint_score"] = float(resolved["min_lint_score"])
+    resolved.setdefault("on_inconclusive", "report")
+    resolved.setdefault("require_bound_evidence", False)
+    return resolved
 
 
 def _pattern_specificity(pattern: str) -> tuple:

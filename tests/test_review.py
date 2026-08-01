@@ -23,7 +23,7 @@ class TestRenderReview:
         assert "# AI Resource Review" in report
         assert "skills/deploy/SKILL.md" in report
         assert f"{card.total:.1f}" in report
-        assert card.grade in report
+        assert f"{card.lint_score:.1f}" in report
         assert "TODO" in report  # placeholder finding surfaces
         assert "Recommendations" in report
 
@@ -56,6 +56,6 @@ class TestRenderComparison:
         comp = compare_resources(base, cand)
         report = render_comparison(comp)
         assert "DEGRADED" in report
-        assert "Total" in report
+        assert "Lint score" in report
         assert "robustness.placeholders" in report
 

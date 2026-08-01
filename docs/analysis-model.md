@@ -166,9 +166,42 @@ stateDiagram-v2
 
 | Field | Question |
 |---|---|
-| `direction` | Did the candidate move relative to the baseline? |
+| `direction` | Which way did the prose signal move relative to the baseline? |
+| `evidence` | What does that movement rest on, and did anything change that this layer cannot rank? |
 | `verdict` | May the selected policy accept the candidate? |
 | `gate` | Which gate forced `verdict: degraded`? |
+
+`direction` is movement in a lexical score, not a claim that the resource got
+better. The metrics cannot read meaning — an instruction and its exact opposite
+score alike — so read it with `evidence` beside it. The
+[evidence model](evidence-model.md) sets out the boundary and the
+[discrimination report](discrimination-report.md) measures it.
+
+## Change evidence
+
+A comparison reports a second, orthogonal signal: how much of the operative
+instruction set the edit touched, against how far the score moved.
+
+|  | score moved | score did not move |
+|---|---|---|
+| **instructions edited** | ordinary change | `evidence.unassessed-change` |
+| **only appended to** | `evidence.additive-only-improvement` | formatting |
+
+| `direction_basis` | Meaning |
+|---|---|
+| `authoritative` | A schema, repository, or critical failure was introduced or resolved |
+| `defect_resolution` | An existing instruction was edited and the score moved |
+| `additive_only` | Nothing existing was touched; the score moved on appended text |
+| `cosmetic` | The score moved with no operative line changing |
+| `none` | No movement |
+
+Both findings are warnings and neither fails a gate by default — they report
+the absence of evidence, and a project that wants that to block a merge sets
+`require_substantive_direction`, which refuses to call an `additive_only` rise
+an improvement. `evidence.unassessed-change` fires when at least a third of the
+baseline's operative instructions were rewritten or removed while the score
+stayed inside the neutral band; the threshold keeps a one-line wording fix from
+being reported as a wholesale rewrite.
 
 Heuristic movement uses a configurable neutral band, default `1.0`. A total
 change outside the band is improved or degraded. Within it, individual metric

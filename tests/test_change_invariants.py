@@ -242,7 +242,10 @@ class TestReportAgreesWithPayload:
             min_score=90.0,
         )
         report = result["report_markdown"]
-        assert "**Change direction:** **IMPROVED**" in report
+        # Labelled for what it measures. A bare "Change direction: IMPROVED"
+        # reads as a claim that the resource got better, which is more than
+        # a lexical score can support.
+        assert "**Prose-signal movement:** **IMPROVED**" in report
         assert "**Verdict:** **DEGRADED**" in report
         assert "policy_failure" in report
 

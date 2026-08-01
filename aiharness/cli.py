@@ -9,6 +9,8 @@ Subcommands:
 - ``graph``       — repository-level reference graph analysis
 - ``behavioral``  — replay recorded model outputs to compare task
   performance between two revisions
+- ``discriminate`` — measure what each layer can decide, over a corpus
+  whose pairs are labelled from something other than the score
 - ``ci``          — evaluate every changed resource vs a git base ref
 
 Exit codes: 0 success, 1 quality gate failed (degraded verdict, failed
@@ -40,9 +42,14 @@ from aiharness.report.model import (
     all_items,
     items_from_result,
 )
+from aiharness.discriminate import MIN_PAIRS_PER_FAMILY
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
-from aiharness.triggering import COLLISION_THRESHOLD, DEFAULT_CATALOG_EXCLUDES
+from aiharness.triggering import (
+    COLLISION_THRESHOLD,
+    DEFAULT_CATALOG_EXCLUDES,
+    catalog_coverage,
+)
 
 OK, GATE_FAILED, USAGE_ERROR = 0, 1, 2
 
@@ -92,29 +99,70 @@ def _cmd_compare(args) -> int:
             return USAGE_ERROR
         baseline_text = shown
     spec, policy = _spec_and_policy(args.config, lookup)
+    policy = _selected_policy(policy, getattr(args, "policy", None))
     result = evaluate_change(
         baseline_text=baseline_text,
         candidate_path=args.path,
         name=lookup,
         resource_type=args.type,
         spec=spec,
-        min_score=policy["min_score"],
+        min_score=policy["min_lint_score"],
         require_valid=policy["require_valid"],
         policy_name=policy["name"],
+        on_inconclusive=policy["on_inconclusive"],
+        require_bound_evidence=policy["require_bound_evidence"],
     )
     if args.json:
         _print_json(envelope("change", result))
     else:
         print(result["report_markdown"], end="")
-    fail_on = args.fail_on or policy["fail_on"]
+    if args.gap_ledger:
+        from aiharness.gaps import GapLedger
+
+        GapLedger.update_file(args.gap_ledger, result["gaps"])
+    passed = _passed_by_policy(result, policy, args.fail_on)
+    _report_result(args, lookup, result, passed)
+    return OK if passed else GATE_FAILED
+
+
+def _selected_policy(policy: dict, override: Optional[str]) -> dict:
+    """Let ``--policy NAME`` pick a built-in profile explicitly."""
+    if not override:
+        return policy
+    from aiharness.expectations import BUILTIN_POLICIES, _normalize_policy
+
+    if override not in BUILTIN_POLICIES:
+        raise SystemExit(
+            f"error: unknown policy {override!r}; known: "
+            f"{sorted(BUILTIN_POLICIES)}"
+        )
+    chosen = _normalize_policy(dict(BUILTIN_POLICIES[override]))
+    chosen["name"] = override
+    return chosen
+
+
+def _passed_by_policy(result: dict, policy: dict, fail_on_override) -> bool:
+    """One decision, shared by the exit code, the console, and the reports.
+
+    ``policy_decision`` is authoritative: it already folded in the
+    authoritative layers and whatever the policy said to do about an
+    unassessed one. ``fail_on`` still governs the lexical verdict, so a
+    project gating on prose movement keeps the behavior it configured.
+    """
+    fail_on = fail_on_override or policy["fail_on"]
+    # ``never`` is the advisory contract — "reports without ever failing" —
+    # and it predates the decision layer. Letting a policy decision
+    # override it would silently change what every advisory pipeline does.
+    if fail_on == "never":
+        return True
+    if result.get("policy_decision") == "fail":
+        return False
     failing = set()
     if fail_on != "never":
         failing.add("degraded")
     if fail_on == "mixed":
         failing.add("mixed")
-    passed = result["verdict"] not in failing
-    _report_result(args, lookup, result, passed)
-    return OK if passed else GATE_FAILED
+    return result["verdict"] not in failing
 
 
 def _cmd_check(args) -> int:
@@ -182,7 +230,7 @@ def _evaluate_new_resource(abs_path, rel, spec, cfg):
     )
     card = result["scorecard"]
     score = (
-        f"score {card['total']:.1f} (grade {card['grade']}"
+        f"lint score {card['lint_score']:.1f} (advisory"
         if card.get("scored", True)
         else "not scored (no applicable metrics"
     )
@@ -216,7 +264,7 @@ def _new_resource_report(rel, ok, line, result) -> ResourceReport:
         direction="new",
         gate=None if ok else "policy_failure",
         score=card["total"],
-        grade=card["grade"],
+        quality_decision=result.get("quality_decision"),
         scored=card.get("scored", True),
         items=items_from_result(rel, result),
         messages=[line],
@@ -233,7 +281,7 @@ def _change_report(rel, result, is_failure, line) -> ResourceReport:
         verdict=result["verdict"],
         gate=result["gate"],
         score=card["total"],
-        grade=card["grade"],
+        quality_decision=result.get("quality_decision"),
         scored=card.get("scored", True),
         items=items_from_result(rel, result),
         messages=[line],
@@ -298,7 +346,7 @@ def _report_result(args, path: str, result: dict, passed: bool) -> None:
                 verdict=result.get("verdict"),
                 gate=result.get("gate"),
                 score=card.get("total"),
-                grade=card.get("grade"),
+                quality_decision=result.get("quality_decision"),
                 scored=card.get("scored", True),
                 items=items_from_result(path, result),
             )
@@ -762,6 +810,11 @@ def _cmd_trigger(args) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return USAGE_ERROR
     payload["gate"] = decision.as_dict()
+    # What this run actually inspected. A catalog pass that compared
+    # descriptions to each other and observed no selection has not
+    # verified that the right skill loads, and must not be reported in
+    # the same words as a run that did.
+    payload["coverage"] = catalog_coverage(cards, scored=score is not None)
     if score is not None:
         # Answers "is this suite anywhere near big enough" before anyone
         # invests in growing it, which is cheap to act on early and
@@ -785,7 +838,8 @@ def _cmd_trigger(args) -> int:
             location = f" ({finding.path})" if finding.path else ""
             print(f"[{finding.severity.upper()}] {finding.rule_id}{location} — {finding.message}")
         if not findings:
-            print("No selection risks found in the catalog.")
+            print("No catalog-level selection risks found.")
+        print(f"Coverage: {payload['coverage']['summary']}")
         if score is not None:
             def _fmt(value):
                 return "undefined" if value is None else f"{value:.2f}"
@@ -904,6 +958,69 @@ def _graph_against_base(args, cfg, candidate_report, compare) -> int:
     # In differential mode only newly introduced errors fail: a defect the
     # change inherited is reported, not blamed on it.
     return GATE_FAILED if diff["introduced_errors"] else OK
+
+
+def _cmd_discriminate(args) -> int:
+    """Measure what each layer can decide, over a labelled corpus.
+
+    The gate is on ``silently_wrong`` rather than on accuracy. A layer
+    that cannot rank a change is a documented limitation; a layer that
+    cannot rank a change and reports ``neutral`` is a gate that passes
+    things nobody assessed, and that is the failure worth blocking on.
+    """
+    from aiharness.discriminate import (
+        CorpusError,
+        discrimination_gate,
+        render_markdown,
+        run_discrimination,
+    )
+
+    try:
+        payload = run_discrimination(
+            args.corpus,
+            neutral_band=args.neutral_band,
+            min_pairs=args.min_pairs,
+        )
+    except CorpusError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+    passed, reason = discrimination_gate(
+        payload,
+        max_silently_wrong=args.max_silently_wrong,
+        min_honest_coverage=args.min_honest_coverage,
+    )
+    payload["gate"] = {"passed": passed, "reason": reason}
+
+    if args.markdown:
+        Path(args.markdown).write_text(render_markdown(payload), encoding="utf-8")
+
+    if args.json:
+        _print_json(envelope("discrimination", payload))
+    else:
+        head = payload["headline"]
+        print(
+            f"Discrimination over {payload['pairs']} labelled pair(s) "
+            f"(corpus {payload['corpus_version']}, grade "
+            f"{payload['evidence_grade']}, "
+            f"{payload['independent_clusters']} independent construction(s))"
+        )
+        for family in payload["families"]:
+            print(
+                f"  {family['family']}: {family['pairs']} pair(s), lexical "
+                f"ranked {family['static_lexical_ranked']['count']}, correct "
+                f"{family['correct']['count']}, declared "
+                f"{family['declared']['count']}, silently wrong "
+                f"{family['silently_wrong']['count']}"
+            )
+        coverage = head["honest_coverage"]
+        print(
+            f"Honest coverage: {coverage['count']}/{payload['pairs']} "
+            f"({coverage['rate']:.0%}) across "
+            f"{payload['independent_clusters']} independent construction(s)"
+        )
+        print(f"Gate: {'PASS' if passed else 'FAIL'} — {reason}")
+    return OK if passed else GATE_FAILED
 
 
 def _cmd_rules(args) -> int:
@@ -1028,6 +1145,23 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["degraded", "mixed", "never"],
         default=None,
         help="override the selected policy's verdict gate",
+    )
+    p_compare.add_argument(
+        "--policy",
+        choices=["default", "strict", "advisory"],
+        default=None,
+        help=(
+            "use a built-in policy profile; 'strict' fails on a change no "
+            "layer could assess, the others report it"
+        ),
+    )
+    p_compare.add_argument(
+        "--gap-ledger",
+        metavar="PATH",
+        help=(
+            "merge this run's assessment gaps into the ledger at PATH, "
+            "creating it if absent"
+        ),
     )
     _add_common(p_compare)
     p_compare.set_defaults(func=_cmd_compare)
@@ -1224,6 +1358,51 @@ def build_parser() -> argparse.ArgumentParser:
     p_ci.add_argument("--json", action="store_true", help="emit JSON")
     _add_report_flags(p_ci)
     p_ci.set_defaults(func=_cmd_ci)
+
+    p_discriminate = sub.add_parser(
+        "discriminate",
+        help="measure what each analysis layer can decide, over a labelled corpus",
+    )
+    p_discriminate.add_argument(
+        "--corpus",
+        default="benchmarks/adversarial/manifest.json",
+        help="labelled pair manifest (default: the shipped adversarial corpus)",
+    )
+    p_discriminate.add_argument(
+        "--markdown", metavar="PATH", help="write the rendered report to PATH"
+    )
+    p_discriminate.add_argument(
+        "--neutral-band",
+        type=float,
+        default=1.0,
+        help="score movement treated as no change (default 1.0)",
+    )
+    p_discriminate.add_argument(
+        "--min-pairs",
+        type=int,
+        default=MIN_PAIRS_PER_FAMILY,
+        help=(
+            "pairs a family needs before its rate is reported "
+            f"(default {MIN_PAIRS_PER_FAMILY})"
+        ),
+    )
+    p_discriminate.add_argument(
+        "--max-silently-wrong",
+        type=int,
+        default=0,
+        help=(
+            "how many pairs may be ranked wrongly with no evidence finding "
+            "to say so (default 0)"
+        ),
+    )
+    p_discriminate.add_argument(
+        "--min-honest-coverage",
+        type=float,
+        default=1.0,
+        help="floor for (correct + declared) / pairs (default 1.0)",
+    )
+    p_discriminate.add_argument("--json", action="store_true", help="emit JSON")
+    p_discriminate.set_defaults(func=_cmd_discriminate)
 
     p_rules = sub.add_parser(
         "rules", help="print the rule catalog consumed by suppressions and policies"

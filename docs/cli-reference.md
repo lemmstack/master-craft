@@ -12,12 +12,13 @@ aiharness [--version] COMMAND [OPTIONS]
 | Command | Scope | Primary result |
 |---|---|---|
 | `analyze` | One current resource | Provider findings, scorecard, expectations, policy |
-| `compare` | Baseline and candidate resource | Direction, candidate verdict, introduced/resolved failures |
+| `compare` | Baseline and candidate resource | Prose-signal movement, change evidence, candidate verdict, introduced/resolved failures |
 | `check` | One current resource | Exact configured expectations only |
 | `prove` | One current resource, repeated | Determinism digest |
 | `graph` | Repository | Reference graph, scripts, context footprint |
 | `behavioral` | Fixed tasks and recorded outputs | Paired behavioral result and uncertainty |
-| `trigger` | Repository skill catalog | Selection risk, and precision/recall over recorded selections |
+| `trigger` | Repository skill catalog | Selection risk, coverage statement, and precision/recall over recorded selections |
+| `discriminate` | Labelled pair corpus | Per-layer separation, honest coverage, silent-failure count |
 | `ci` | Git-changed resources | Merge-base-aware per-resource gates |
 | `rules` | Installed harness | Rule and namespace catalog |
 
@@ -282,3 +283,34 @@ Command payload fields remain at the top level. A minor or patch schema release
 may add fields; consumers must ignore unknown keys. A major release may remove,
 rename, or change fields. Use `aiharness.schema.check_compatible()` rather than
 parsing the major version in every integration.
+
+## `discriminate`
+
+Measures what each analysis layer can decide, over a corpus whose pairs are
+labelled from something other than the score under test. See the
+[evidence model](evidence-model.md) for what the result means and
+[the committed report](discrimination-report.md) for the current numbers.
+
+```bash
+aiharness discriminate
+aiharness discriminate --corpus benchmarks/adversarial/manifest.json --json
+aiharness discriminate --markdown docs/discrimination-report.md
+```
+
+| Option | Effect |
+|---|---|
+| `--corpus PATH` | Labelled pair manifest (default: the shipped adversarial corpus) |
+| `--markdown PATH` | Write the rendered report to `PATH` |
+| `--neutral-band FLOAT` | Score movement treated as no change (default `1.0`) |
+| `--min-pairs INT` | Pairs a family needs before its rate is reported (default `5`) |
+| `--max-silently-wrong INT` | How many pairs may be ranked wrongly with nothing said (default `0`) |
+| `--min-honest-coverage FLOAT` | Floor for `(correct + declared) / pairs` (default `1.0`) |
+
+The gate is on silent failures rather than on accuracy. A layer that cannot
+rank a change is a documented limitation; a layer that cannot rank a change and
+reports `neutral` is a gate that passes work nobody assessed. Tuning the
+metrics until they rank this corpus would fit them to the fixtures rather than
+fix anything, which is why accuracy has no floor.
+
+Exit `0` when the gate passes, `1` when it fails, `2` when the corpus is
+malformed.

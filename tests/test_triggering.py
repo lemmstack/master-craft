@@ -75,12 +75,22 @@ class TestCatalogAnalysis:
         assert rule_ids(findings).count("trigger.description.collision") == 1
 
     def test_threshold_is_configurable(self):
+        """The threshold governs the vocabulary matcher, and only it.
+
+        Class-level collision is a separate rule with a separate id and no
+        threshold to tune — these two descriptions command one operation
+        on one object however the vocabulary knob is set, which is why it
+        keeps reporting when the knob is turned to 0.99.
+        """
         cards = [
             card("a", "Runs database schema migrations against a target database."),
             card("b", "Runs database schema migrations against a chosen database."),
         ]
-        assert analyze_catalog(cards, collision_threshold=0.99) == []
-        assert analyze_catalog(cards, collision_threshold=0.3) != []
+        strict = rule_ids(analyze_catalog(cards, collision_threshold=0.99))
+        loose = rule_ids(analyze_catalog(cards, collision_threshold=0.3))
+        assert "trigger.description.collision" not in strict
+        assert "trigger.description.collision" in loose
+        assert strict == ["trigger.description.semantic-collision"]
 
     def test_empty_description_is_an_error(self):
         findings = analyze_catalog([card("x", "   ")])
@@ -341,9 +351,17 @@ class TestTriggerCLI:
         assert main(["trigger", "--repo", str(CORPUS / "before")]) == 0
         assert "collision" in capsys.readouterr().out
 
-    def test_clean_catalog_says_so(self, capsys):
+    def test_clean_catalog_says_so_and_says_what_it_checked(self, capsys):
+        """A clean catalog is not a verified selector.
+
+        The old wording — "No selection risks found in the catalog" —
+        described a run that had never observed a selection in the same
+        words it would use for one that had.
+        """
         assert main(["trigger", "--repo", str(CORPUS / "after")]) == 0
-        assert "No selection risks" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "No catalog-level selection risks found." in out
+        assert "selection behavior is unverified" in out
 
     def test_scoring_reports_precision_and_recall(self, capsys):
         code = main(

@@ -1,0 +1,88 @@
+{
+  "version": "1.0.0",
+  "description": "Contradiction cases the literal-overlap detector cannot reach, and the complementary rules that must stay clean. Every positive shares an action and an object but no useful vocabulary; every negative shares vocabulary but is not a contradiction.",
+  "positives": [
+    {
+      "id": "test-locally-vs-ci",
+      "rationale": "Same action (run) on the same object (the test suite) in the same scope (the engineer's machine), stated with disjoint vocabulary.",
+      "body": [
+        "Always run the full test suite locally before you push.",
+        "Never execute checks on your own machine; continuous integration owns that."
+      ]
+    },
+    {
+      "id": "deploy-vs-ship",
+      "rationale": "Same action class (deploy/ship) on the same object (the release artifact) in the same scope (production), with neither side carrying an exception.",
+      "body": [
+        "Always deploy the tagged release straight to production.",
+        "Never ship a build directly to the live environment."
+      ]
+    },
+    {
+      "id": "delete-vs-remove",
+      "rationale": "Same action class (delete/remove) on the same object (the backup archive).",
+      "body": [
+        "Always delete the stale backup archives after a successful restore.",
+        "Never remove a snapshot copy once it has been written to the vault."
+      ]
+    },
+    {
+      "id": "log-vs-record",
+      "rationale": "Same action class (record/log) on the same object (the audit trail).",
+      "body": [
+        "Always record every privileged operation in the audit trail.",
+        "Never log an administrative action to the shared journal."
+      ]
+    },
+    {
+      "id": "restart-vs-recycle",
+      "rationale": "Same action class (restart/recycle) on the same object (the failing instance).",
+      "body": [
+        "Always restart the failing instance before you escalate the incident.",
+        "Never recycle a broken node while the investigation is still open."
+      ]
+    }
+  ],
+  "negatives": [
+    {
+      "id": "complementary-scope",
+      "rationale": "Same action and object, explicitly different environments. These are complementary rules, not a contradiction.",
+      "body": [
+        "Always run the migration in staging first.",
+        "Never run the migration in production before staging is green."
+      ]
+    },
+    {
+      "id": "qualified-exception",
+      "rationale": "The negative rule carries a qualifier the positive lacks, so it narrows the rule rather than contradicting it.",
+      "body": [
+        "Always deploy the release once the approval gate is green.",
+        "Never deploy the release without an approval recorded in the ticket."
+      ]
+    },
+    {
+      "id": "different-objects",
+      "rationale": "Same action class, unrelated objects.",
+      "body": [
+        "Always delete the temporary working directory when the job finishes.",
+        "Never remove the customer's uploaded attachments during cleanup."
+      ]
+    },
+    {
+      "id": "different-actions",
+      "rationale": "Same object, unrelated action classes.",
+      "body": [
+        "Always verify the checksum before restoring the snapshot.",
+        "Never delete the snapshot while a restore is running."
+      ]
+    },
+    {
+      "id": "temporal-order",
+      "rationale": "Both rules describe an ordering of the same steps and agree with each other.",
+      "body": [
+        "Always capture the logs before you restart the service.",
+        "Never restart the service before the logs have been captured."
+      ]
+    }
+  ]
+}

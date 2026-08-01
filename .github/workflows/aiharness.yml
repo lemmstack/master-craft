@@ -225,6 +225,31 @@ jobs:
             exit 1
           fi
           echo "bad control rejected as intended"
+      # What each layer can actually decide, measured rather than
+      # asserted. The gate is on silent failures: a change the prose
+      # layer cannot rank must be declared, never returned as 'neutral'.
+      - name: Layer discrimination (honest coverage, zero silent failures)
+        run: |
+          aiharness discriminate --json > reports/discrimination.json
+          aiharness discriminate
+      # A committed report nothing regenerates is a claim about a version
+      # of the code that may no longer exist.
+      - name: The committed discrimination report is current
+        run: |
+          aiharness discriminate --markdown docs/discrimination-report.md
+          if ! git diff --exit-code -- docs/discrimination-report.md; then
+            echo "::error::docs/discrimination-report.md is stale; regenerate it with 'aiharness discriminate --markdown docs/discrimination-report.md'"
+            exit 1
+          fi
+      # The same reasoning as the trigger bad control above: a gate nobody
+      # has watched fail is a gate nobody knows works.
+      - name: Bad control — a silent failure must fail the discrimination gate
+        run: |
+          if aiharness discriminate --max-silently-wrong -1; then
+            echo "::error::the discrimination gate accepted a corpus it was told to reject"
+            exit 1
+          fi
+          echo "bad control rejected as intended"
       - name: Machine-readable result
         if: always()
         run: |

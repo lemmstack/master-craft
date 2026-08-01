@@ -34,7 +34,7 @@ from typing import Dict, List
 # evaluation. Suppressions and policies are written against these ids, so
 # a consumer needs a version to compare against rather than discovering a
 # new namespace by having a suppression stop matching.
-CATALOG_VERSION = "1.1.0"
+CATALOG_VERSION = "1.2.0"
 
 #: Rule-id namespaces, each owned by one analysis layer.
 NAMESPACES: Dict[str, dict] = {
@@ -203,6 +203,7 @@ _FINDING_RULES: Dict[str, tuple] = {
     "trigger.catalog.duplicate-id": ("repository", "error", "two selectable resources share one id, so a recorded selection is ambiguous"),
     "trigger.selection.missed": ("behavioral", "warning", "a skill that should have fired did not"),
     "trigger.selection.spurious": ("behavioral", "warning", "a skill fired on a query it should not match"),
+    "trigger.description.semantic-collision": ("repository", "warning", "two descriptions command the same action on the same object in the same environment"),
     # -- Behavioral replay --------------------------------------------
     "behavioral.task.regressed": ("behavioral", "error", "assertion pass rate fell for this task"),
     "repo.graph.cycle": ("repository", "warning", "references form a cycle"),

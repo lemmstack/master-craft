@@ -65,7 +65,7 @@ class TestCriticalFailures:
         card = build_scorecard(
             resource_from_text("prompts/p.md", CLEAN + "TODO: finish.\n")
         )
-        assert card.grade == "F"
+        assert card.valid is False
 
     def test_as_dict_exposes_validity(self):
         d = build_scorecard(resource_from_text("prompts/p.md", CLEAN)).as_dict()
