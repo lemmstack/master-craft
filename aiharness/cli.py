@@ -43,6 +43,7 @@ from aiharness.report.model import (
     items_from_result,
 )
 from aiharness.discriminate import MIN_PAIRS_PER_FAMILY
+from aiharness.summary import build_summary, gate_decision, render_text
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
 from aiharness.triggering import (
@@ -74,8 +75,11 @@ def _cmd_analyze(args) -> int:
         require_valid=policy["require_valid"],
         policy_name=policy["name"],
     )
+    result["summary"] = build_summary(result, path=lookup)
     if args.json:
         _print_json(envelope("analysis", result))
+    elif getattr(args, "summary", False):
+        print(render_text(result["summary"]))
     else:
         print(result["report_markdown"], end="")
     _report_result(args, lookup, result, result["passed"])
@@ -112,8 +116,13 @@ def _cmd_compare(args) -> int:
         on_inconclusive=policy["on_inconclusive"],
         require_bound_evidence=policy["require_bound_evidence"],
     )
+    result["summary"] = build_summary(
+        result, path=lookup, fail_on=args.fail_on or policy["fail_on"]
+    )
     if args.json:
         _print_json(envelope("change", result))
+    elif getattr(args, "summary", False):
+        print(render_text(result["summary"]))
     else:
         print(result["report_markdown"], end="")
     if args.gap_ledger:
@@ -144,25 +153,16 @@ def _selected_policy(policy: dict, override: Optional[str]) -> dict:
 def _passed_by_policy(result: dict, policy: dict, fail_on_override) -> bool:
     """One decision, shared by the exit code, the console, and the reports.
 
-    ``policy_decision`` is authoritative: it already folded in the
-    authoritative layers and whatever the policy said to do about an
-    unassessed one. ``fail_on`` still governs the lexical verdict, so a
-    project gating on prose movement keeps the behavior it configured.
+    Delegates to :func:`aiharness.summary.gate_decision`, which is the
+    single implementation G-09 requires. This helper used to compute the
+    gate itself, and an API consumer reading ``policy_decision`` could
+    therefore see ``pass`` where the CLI exited 1 — the disagreement the
+    A-15 acceptance test exists to catch.
     """
-    fail_on = fail_on_override or policy["fail_on"]
-    # ``never`` is the advisory contract — "reports without ever failing" —
-    # and it predates the decision layer. Letting a policy decision
-    # override it would silently change what every advisory pipeline does.
-    if fail_on == "never":
-        return True
-    if result.get("policy_decision") == "fail":
-        return False
-    failing = set()
-    if fail_on != "never":
-        failing.add("degraded")
-    if fail_on == "mixed":
-        failing.add("mixed")
-    return result["verdict"] not in failing
+    return (
+        gate_decision(result, fail_on_override or policy["fail_on"])["decision"]
+        != "fail"
+    )
 
 
 def _cmd_check(args) -> int:
@@ -1120,6 +1120,15 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     """
     _add_resource_selection(parser)
     _add_report_flags(parser)
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help=(
+            "print the per-dimension summary instead of the full report: one "
+            "overall answer, the gate, and a decision per quality dimension "
+            "including the ones nothing assessed"
+        ),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:

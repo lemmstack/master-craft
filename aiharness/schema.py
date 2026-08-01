@@ -48,7 +48,21 @@ from typing import Any, Dict
 #: - ``quality_direction`` can be ``inconclusive``, which no previous
 #:   value could express. A v2 consumer treating every non-degraded value
 #:   as a pass would misread it, which is exactly what a major is for.
-SCHEMA_VERSION = "3.0.0"
+#:
+#: 3.1.0 is additive — every 3.0.0 field keeps its meaning:
+#:
+#: - ``workmanship_decision`` and ``goal_attainment_decision`` split what
+#:   ``quality_decision`` conflated (G-01). ``quality_decision`` remains
+#:   and is their conjunction.
+#: - ``claim_scope`` states which layers the decision actually covers.
+#: - ``summary`` carries the per-dimension breakdown a TUI or GUI renders,
+#:   including the dimensions nothing assessed.
+#:
+#: Not done here, and deliberately: G-01 spells ``policy_decision``'s third
+#: value ``report_only`` where this schema says ``inconclusive``. The
+#: meaning is identical and renaming it is breaking, so it waits for a
+#: major rather than being slipped into a minor.
+SCHEMA_VERSION = "3.1.0"
 SCHEMA_ID = "https://aiharness.dev/schema/v3"
 
 #: Document kinds a consumer can dispatch on.

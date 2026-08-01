@@ -48,6 +48,19 @@ QUALITY_GOOD = "good"
 QUALITY_BAD = "bad"
 QUALITY_INCONCLUSIVE = "inconclusive"
 
+#: G-01 requires workmanship and goal attainment to be reported
+#: *separately*, because they fail independently and a single field
+#: cannot express "well-built and pointed at the wrong thing". A-10 is
+#: the scenario that makes the distinction load-bearing: workmanship
+#: improves while goal attainment degrades, and the honest answer is
+#: mixed rather than net improved.
+WORKMANSHIP_LAYERS = ("schema", "repository", "lint")
+GOAL_LAYERS = ("semantic", "behavioral")
+
+GOAL_MEETS = "meets"
+GOAL_DOES_NOT_MEET = "does_not_meet"
+GOAL_INCONCLUSIVE = "inconclusive"
+
 #: The only field a gate reads.
 DECISION_PASS = "pass"
 DECISION_FAIL = "fail"
@@ -99,6 +112,73 @@ def snapshot_decision(layers: Sequence[LayerDecision]) -> str:
     if any(layer.status == STATUS_INCONCLUSIVE for layer in required):
         return QUALITY_INCONCLUSIVE
     return QUALITY_GOOD
+
+
+def _subset(layers: Sequence[LayerDecision], names: Sequence[str]) -> List[LayerDecision]:
+    return [layer for layer in layers if layer.layer in names and layer.required]
+
+
+def workmanship_decision(layers: Sequence[LayerDecision]) -> str:
+    """Is the resource well-made? Schema, repository, and lint only.
+
+    Deliberately says nothing about whether the instructions are correct.
+    A destructive rewrite with valid frontmatter and clean prose is
+    ``good`` workmanship, and PR #6 measured exactly that: the inverted
+    restore skill scored 94.8 with no findings. Reporting it here — beside
+    a goal-attainment field that reads ``inconclusive`` — is what stops
+    the number being mistaken for a quality verdict.
+    """
+    required = _subset(layers, WORKMANSHIP_LAYERS)
+    if not required:
+        return QUALITY_INCONCLUSIVE
+    if any(layer.status == STATUS_FAIL for layer in required):
+        return QUALITY_BAD
+    if any(layer.status == STATUS_INCONCLUSIVE for layer in required):
+        return QUALITY_INCONCLUSIVE
+    return QUALITY_GOOD
+
+
+def goal_attainment_decision(layers: Sequence[LayerDecision]) -> str:
+    """Does it accomplish what it is for? Semantic and behavioral only.
+
+    Returns :data:`GOAL_INCONCLUSIVE` whenever no layer looked, which is
+    the current state for every resource: there is no PurposeContract and
+    behavioral evidence is optional. That is the honest answer and it is
+    why no summary can report an overall pass yet.
+    """
+    required = _subset(layers, GOAL_LAYERS)
+    if not required:
+        return GOAL_INCONCLUSIVE
+    if any(layer.status == STATUS_FAIL for layer in required):
+        return GOAL_DOES_NOT_MEET
+    if any(layer.status == STATUS_INCONCLUSIVE for layer in required):
+        return GOAL_INCONCLUSIVE
+    return GOAL_MEETS
+
+
+def claim_scope(layers: Sequence[LayerDecision]) -> dict:
+    """Exactly what the decision covers, and what it does not.
+
+    G-01 requires this beside the decisions. Without it a caller cannot
+    tell a ``good`` that means "every dimension checked out" from one that
+    means "the two dimensions anybody implemented checked out".
+    """
+    assessed = sorted(
+        layer.layer
+        for layer in layers
+        if layer.required and layer.status in (STATUS_PASS, STATUS_FAIL)
+    )
+    unassessed = sorted(
+        layer.layer
+        for layer in layers
+        if layer.status in (STATUS_INCONCLUSIVE, STATUS_NOT_REQUIRED)
+        or not layer.required
+    )
+    return {
+        "assessed": assessed,
+        "not_assessed": unassessed,
+        "covers_every_layer": not unassessed,
+    }
 
 
 def quality_direction(layers: Sequence[LayerDecision]) -> str:
@@ -213,10 +293,28 @@ class QualityAssessment:
                 return layer
         return None
 
+    @property
+    def workmanship(self) -> str:
+        return workmanship_decision(self.layers)
+
+    @property
+    def goal_attainment(self) -> str:
+        return goal_attainment_decision(self.layers)
+
     def as_dict(self) -> dict:
         return {
             "quality_direction": self.direction,
+            # Retained: consumers written against PR #6 read this, and it
+            # is the conjunction of the two fields below.
             "quality_decision": self.snapshot,
+            "workmanship_decision": self.workmanship,
+            "goal_attainment_decision": self.goal_attainment,
+            "claim_scope": claim_scope(self.layers),
+            # G-01 spells this third value ``report_only``; the shipped
+            # spelling is ``inconclusive`` and renaming it is a breaking
+            # schema change, so it is deferred rather than done quietly
+            # here. The meaning is identical: the policy reported an
+            # unassessed layer instead of failing on it.
             "policy_decision": self.decision,
             "advisory": self.advisory,
             "reasons": self.reasons,
