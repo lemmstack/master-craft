@@ -114,6 +114,11 @@ class Bundle:
             "harness_version": self.harness_version,
             "kind": self.kind,
             "decision": self.decision,
+            # Covered rather than merely carried. This is the sentence
+            # telling a reviewer how far a passing verification goes; if
+            # it sits outside the hash, the one field that bounds the
+            # bundle's claims is the one field editable without detection.
+            "integrity_scope": INTEGRITY_SCOPE,
             "entries": [entry.as_dict() for entry in self.entries],
         }
 
@@ -123,7 +128,6 @@ class Bundle:
 
     def as_dict(self) -> dict:
         payload = self._payload()
-        payload["integrity_scope"] = INTEGRITY_SCOPE
         payload["bundle_sha256"] = self.bundle_sha256
         return payload
 
@@ -218,7 +222,14 @@ class VerifyResult:
     ok: bool
     failures: List[str] = field(default_factory=list)
     entries_checked: int = 0
+    #: What the bundle says its hash is.
     bundle_sha256: str = ""
+    #: What the contents actually hash to. Equal to the above on a bundle
+    #: that verifies, and reported separately on one that does not —
+    #: printing only the recomputed value under the label "bundle sha256"
+    #: showed a reviewer the *tampered* content's hash and called it the
+    #: bundle's identity.
+    computed_sha256: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -226,6 +237,7 @@ class VerifyResult:
             "failures": list(self.failures),
             "entries_checked": self.entries_checked,
             "bundle_sha256": self.bundle_sha256,
+            "computed_sha256": self.computed_sha256,
             "integrity_scope": INTEGRITY_SCOPE,
         }
 
@@ -282,6 +294,7 @@ def verify_bundle(path: str) -> VerifyResult:
                 "harness_version": document.get("harness_version"),
                 "kind": document.get("kind"),
                 "decision": document.get("decision"),
+                "integrity_scope": document.get("integrity_scope"),
                 "entries": [
                     {
                         key: entry.get(key)
@@ -303,5 +316,6 @@ def verify_bundle(path: str) -> VerifyResult:
         ok=not failures,
         failures=failures,
         entries_checked=len(raw_entries),
-        bundle_sha256=recomputed,
+        bundle_sha256=declared,
+        computed_sha256=recomputed,
     )

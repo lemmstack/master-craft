@@ -231,3 +231,52 @@ class TestCLI:
         )
         capsys.readouterr()
         assert verify_bundle(str(out)).ok
+
+
+class TestTheIntegrityScopeIsCovered:
+    """The sentence bounding the bundle's claims must not be editable.
+
+    `integrity_scope` states how far a passing verification goes. It was
+    added to the document after the hash was computed, so it was the one
+    field a party could rewrite without detection — and the rewrite worth
+    making is the one that upgrades "not signed" to "tamper-proof",
+    turning the disclaimer into a false assurance on a bundle that still
+    verifies clean.
+    """
+
+    def test_editing_only_the_scope_fails_verification(self, tmp_path):
+        from aiharness import evaluate_change
+        from aiharness.bundle import build_bundle, verify_bundle
+
+        payload = evaluate_change(
+            baseline_text="---\nname: a\ndescription: A resource that does a thing well enough to compare.\n---\n\n# A\n\nDo the first thing and then do the second thing carefully.\n",
+            candidate_text="---\nname: a\ndescription: A resource that does a thing well enough to compare.\n---\n\n# A\n\nDo the first thing and then do the second thing very carefully.\n",
+            name="skills/a/SKILL.md",
+        )
+        path = tmp_path / "b.json"
+        build_bundle(payload).write(str(path))
+        assert verify_bundle(str(path)).ok
+
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["integrity_scope"] = "Signed and fully tamper-proof."
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+        result = verify_bundle(str(path))
+        assert not result.ok
+        assert result.bundle_sha256 != result.computed_sha256
+
+    def test_a_clean_bundle_reports_one_hash_twice(self, tmp_path):
+        """`declared` and `computed` agree, so a reader can trust either."""
+        from aiharness import evaluate_change
+        from aiharness.bundle import build_bundle, verify_bundle
+
+        payload = evaluate_change(
+            baseline_text="---\nname: a\ndescription: A resource that does a thing well enough to compare.\n---\n\n# A\n\nDo the first thing and then do the second thing carefully.\n",
+            candidate_text="---\nname: a\ndescription: A resource that does a thing well enough to compare.\n---\n\n# A\n\nDo the first thing and then do the second thing carefully.\n",
+            name="skills/a/SKILL.md",
+        )
+        path = tmp_path / "b.json"
+        build_bundle(payload).write(str(path))
+        result = verify_bundle(str(path))
+        assert result.ok
+        assert result.bundle_sha256 == result.computed_sha256

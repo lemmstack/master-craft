@@ -107,21 +107,26 @@ class TestEveryDimensionIsPresent:
         assert by_key["purpose"]["evidence"] == EVIDENCE_NONE
 
 
-class TestClaimScope:
-    """G-01: the decision must say what it covers."""
+class TestDimensionScope:
+    """The summary must say which dimensions it covers.
+
+    Named `dimension_scope` to keep it distinct from the payload's
+    top-level `claim_scope`, which G-01 names and which speaks in
+    decision layers rather than G-05 dimensions.
+    """
 
     def test_scope_excludes_unassessed_dimensions(self, safe_summary):
-        scope = set(safe_summary["claim_scope"]["assessed"])
+        scope = set(safe_summary["dimension_scope"]["assessed"])
         declined = {
             entry["key"]
             for entry in safe_summary["categories"]
             if entry["decision"] == CAT_NOT_ASSESSED
         }
         assert scope.isdisjoint(declined)
-        assert declined <= set(safe_summary["claim_scope"]["not_assessed"])
+        assert declined <= set(safe_summary["dimension_scope"]["not_assessed"])
 
     def test_scope_partitions_every_dimension(self, safe_summary):
-        scope = safe_summary["claim_scope"]
+        scope = safe_summary["dimension_scope"]
         covered = set(scope["assessed"]) | set(scope["not_assessed"])
         assert covered == {dim.key for dim in DIMENSIONS}
 
@@ -223,3 +228,127 @@ def _ordered_keys():
     from aiharness.categories import ordered
 
     return ordered()
+
+
+class TestBlockingReasonsReachTheTable:
+    """A gate that fails must fail a row.
+
+    Scorecard critical failures travel in ``critical_failures`` rather
+    than as findings, and the summary read only findings. So a resource
+    whose ``card.valid`` was false — failing the repository layer, the
+    workmanship decision, and the gate — rendered nine rows of
+    ``pass``/``inconclusive``/``not assessed`` with the cause on none of
+    them. An all-clear table for a resource the gate had just rejected is
+    the same compression as reporting a bare pass, arriving by a channel
+    the finding mapping never saw.
+    """
+
+    THIN = """---
+name: db-restore
+description: Restores a production database from the most recent verified backup snapshot when data loss is suspected.
+---
+
+# Database Restore
+
+See the runbook.
+"""
+
+    @pytest.fixture()
+    def thin(self) -> dict:
+        payload = review_resource(text=self.THIN, name="skills/db-restore/SKILL.md")
+        assert payload["scorecard"]["critical_failures"], "fixture stopped tripping one"
+        return build_summary(payload, path="skills/db-restore/SKILL.md")
+
+    def test_a_critical_failure_fails_a_dimension(self, thin):
+        failed = [e for e in thin["categories"] if e["decision"] == CAT_FAIL]
+        assert failed, "critical failure reported on no dimension"
+
+    def test_the_overall_answer_is_not_softer_than_the_gate(self, thin):
+        assert thin["gate"]["decision"] == "fail"
+        assert thin["overall"] == OVERALL_FAIL
+
+    def test_the_reason_is_visible_in_the_rendered_table(self, thin):
+        assert "critical.insufficient_content" in render_text(thin)
+
+    def test_a_critical_failure_lands_on_the_dimension_that_owns_it(self):
+        """Not all under `clarity`, which the rule prefix would have done."""
+        from aiharness.categories import dimension_for_critical
+
+        assert dimension_for_critical("critical.broken_links").key == "references"
+        assert dimension_for_critical("critical.frontmatter_invalid").key == "schema"
+        assert dimension_for_critical("critical.insufficient_content").key == "clarity"
+
+    def test_an_unmapped_critical_failure_still_blocks(self):
+        """It must not vanish the way an unmapped rule may."""
+        from aiharness.categories import dimension_for_critical
+
+        assert dimension_for_critical("critical.invented_tomorrow") is not None
+
+
+class TestSecurityNeverPassesOnPartialCoverage:
+    """`inconclusive` on silence must not become `pass` on a warning.
+
+    ``_decide`` returned ``pass`` for any dimension holding only
+    non-blocking findings, and that branch was reached before
+    ``silence_means``. All three containment rules are error-severity
+    today so nothing triggered it, but the shape was wrong: one advisory
+    containment finding would have bought `security` a `pass` that its
+    own silence does not earn — more evidence of a problem producing a
+    better decision.
+    """
+
+    def test_an_advisory_containment_finding_does_not_buy_a_pass(self):
+        payload = {
+            "findings": [
+                {
+                    "rule_id": "repo.link.escapes-repository",
+                    "severity": "warning",
+                    "message": "link leaves the repository",
+                }
+            ],
+            "scorecard": {"metrics": []},
+        }
+        security = next(
+            e for e in build_summary(payload)["categories"] if e["key"] == "security"
+        )
+        assert security["decision"] != CAT_PASS
+
+    def test_a_blocking_containment_finding_still_fails(self):
+        payload = {
+            "findings": [
+                {
+                    "rule_id": "repo.link.escapes-repository",
+                    "severity": "error",
+                    "message": "link leaves the repository",
+                }
+            ],
+            "scorecard": {"metrics": []},
+        }
+        security = next(
+            e for e in build_summary(payload)["categories"] if e["key"] == "security"
+        )
+        assert security["decision"] == CAT_FAIL
+
+
+class TestTheScoreCarriesItsOwnGrade:
+    """G-05: a lint number must not inherit an authoritative label.
+
+    Every number in a summary comes from the scorecard and is lexical,
+    but ``evidence`` describes what backs the *decision*. The text
+    renderer printed only the latter, so `Schema validity  pass
+    authoritative  100` put a heuristic 100 under an authoritative
+    heading — the reading G-05 exists to prevent.
+    """
+
+    def test_every_rendered_score_names_its_grade(self, safe_summary):
+        text = render_text(safe_summary)
+        for entry in safe_summary["categories"]:
+            if entry["score"] is not None:
+                assert f"{entry['score']:.0f} ({entry['score_evidence']})" in text
+
+    def test_an_authoritative_row_still_marks_its_score_lint(self, safe_summary):
+        schema = next(
+            e for e in safe_summary["categories"] if e["key"] == "schema"
+        )
+        assert schema["evidence"] == "authoritative"
+        assert schema["score_evidence"] == EVIDENCE_LINT

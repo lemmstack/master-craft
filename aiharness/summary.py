@@ -11,8 +11,14 @@ omission, never a pass.
 
 The second is losing the evidence grade. A number produced by lexical
 metrics and a fact produced by resolving a link render identically once
-they are both "92", so the grade travels beside the value and the text
-renderer prints it in its own column.
+they are both "92", so the grade travels beside the value and every
+renderer prints it next to the number rather than beside the decision.
+
+The third is a blocking reason that lands on no row. Scorecard critical
+failures do not travel as findings, so nothing routed them into a
+dimension and a summary could print nine passing rows under a ``fail``
+gate with the cause shown nowhere — an all-clear table for a resource
+the gate had just rejected. They are mapped and blocking now.
 
 Two answers come out, deliberately:
 
@@ -36,6 +42,7 @@ from aiharness.categories import (
     CAT_PASS,
     COVERAGE_NONE,
     Dimension,
+    dimension_for_critical,
     dimension_for_rule,
     ordered,
     security_relevant,
@@ -95,6 +102,14 @@ def _findings_for(dim: Dimension, findings: Sequence[dict]) -> List[dict]:
         return [f for f in findings if security_relevant(f.get("rule_id", ""))]
     owned = []
     for finding in findings:
+        # A pre-routed entry (a critical failure) states its dimension
+        # outright; the prefix mapping would file `critical.broken_links`
+        # under clarity rather than references.
+        routed = finding.get("dimension")
+        if routed is not None:
+            if routed == dim.key:
+                owned.append(finding)
+            continue
         mapped = dimension_for_rule(finding.get("rule_id", ""))
         if mapped is not None and mapped.key == dim.key:
             owned.append(finding)
@@ -113,11 +128,39 @@ def _decide(dim: Dimension, owned: Sequence[dict]) -> tuple[str, str]:
     if blocking:
         ids = sorted({f.get("rule_id", "?") for f in blocking})
         return CAT_FAIL, f"{len(blocking)} error(s): {', '.join(ids[:3])}"
-    if not owned and dim.silence_means != CAT_PASS:
+    # Checked before the advisory-findings branch, not after it. A
+    # dimension that cannot read for a whole class of problem is no more
+    # certain because the narrow checks it *does* run produced a warning,
+    # so `security` must not reach `pass` by way of one advisory
+    # containment finding when silence alone leaves it `inconclusive`.
+    # Only a blocking finding, handled above, is strong enough to move it.
+    if dim.silence_means != CAT_PASS:
         return dim.silence_means, dim.limitation
     if owned:
         return CAT_PASS, f"{len(owned)} advisory finding(s), no errors"
     return CAT_PASS, "no findings"
+
+
+def _critical_findings(scorecard: dict) -> List[dict]:
+    """Scorecard critical failures, shaped like the findings they join.
+
+    ``card.valid`` is false whenever this list is non-empty, which fails
+    the repository layer and the gate. Giving them a ``rule_id`` and an
+    ``error`` severity is what lets the existing per-dimension logic
+    report *why* instead of leaving the table unanimously green.
+    """
+    out: List[dict] = []
+    for failure in scorecard.get("critical_failures") or []:
+        failure_id = failure.get("id", "critical.unknown")
+        out.append(
+            {
+                "rule_id": failure_id,
+                "severity": _BLOCKING,
+                "message": failure.get("message", ""),
+                "dimension": dimension_for_critical(failure_id).key,
+            }
+        )
+    return out
 
 
 def build_summary(
@@ -136,6 +179,10 @@ def build_summary(
     scorecard: dict = payload.get("scorecard") or payload.get("candidate") or {}
     metrics: List[dict] = list(scorecard.get("metrics") or [])
     resource_path = path or scorecard.get("path") or payload.get("path") or ""
+    # Appended rather than merged into `findings`: they arrive on a
+    # different channel and carry their own routing, but from here down
+    # they are ordinary blocking evidence and every dimension counts them.
+    findings.extend(_critical_findings(scorecard))
 
     categories: List[dict] = []
     for dim in ordered():
@@ -188,7 +235,13 @@ def build_summary(
         "goal_attainment": payload.get("goal_attainment_decision"),
         "gate": gate_decision(payload, fail_on),
         "categories": categories,
-        "claim_scope": {
+        # Named `dimension_scope`, not `claim_scope`. The payload already
+        # carries a top-level `claim_scope` that G-01 names, and it speaks
+        # in decision *layers* — schema, repository, lint, semantic —
+        # while this one speaks in G-05 *dimensions*. Two objects, one
+        # name, disjoint vocabularies, and `schema` meaning something
+        # different in each is a trap for any consumer reading both.
+        "dimension_scope": {
             "assessed": assessed,
             "not_assessed": not_assessed,
             "statement": _scope_statement(assessed, not_assessed),
@@ -233,11 +286,20 @@ def gate_decision(payload: dict, fail_on: Optional[str] = None) -> dict:
     # ``never`` is the advisory contract — "reports without ever failing" —
     # and it predates the decision layer. Letting a policy decision
     # override it would silently change what every advisory pipeline does.
+    if payload.get("checks_passed") is False and "expectation check(s) failed" not in reasons:
+        reasons.append("expectation check(s) failed")
+
     if effective_fail_on == "never":
         passed = True
     elif payload.get("policy_decision") == "fail":
         passed = False
     elif policy.get("passed") is False:
+        passed = False
+    # A declared expectation that failed. `policy.passed` covers the score
+    # floor and validation errors but never the checks, so a review whose
+    # `passed` was already false for this reason still gated `pass` here —
+    # the same API/CLI disagreement A-15 caught, on the `analyze` path.
+    elif payload.get("checks_passed") is False:
         passed = False
     else:
         failing = {"degraded"}
@@ -318,20 +380,40 @@ def render_text(summary: dict, width: int = 78) -> str:
         )
     lines.append("")
 
-    lines.append(f"  {'CATEGORY':<26}{'DECISION':<14}{'EVIDENCE':<15}{'SCORE':>5}")
-    lines.append("  " + "-" * (26 + 14 + 15 + 5))
+    lines.append(f"  {'CATEGORY':<26}{'DECISION':<14}{'EVIDENCE':<15}{'SCORE':>12}")
+    lines.append("  " + "-" * (26 + 14 + 15 + 12))
     for entry in summary["categories"]:
         decision = _LABEL.get(entry["decision"], entry["decision"])
-        score = "-" if entry["score"] is None else f"{entry['score']:.0f}"
+        # The number's own grade, not the row's. Every score here comes
+        # from the scorecard and is lexical, so a bare "100" printed on a
+        # row whose EVIDENCE column reads `authoritative` invites exactly
+        # the reading G-05 forbids: a lint metric taken for a semantic
+        # fact. The grade rides with the value.
+        score = (
+            "-"
+            if entry["score"] is None
+            else f"{entry['score']:.0f} ({entry['score_evidence']})"
+        )
         evidence = entry["evidence"]
         if entry.get("coverage") == "partial" and evidence != "none":
             evidence = f"{evidence}*"
         lines.append(
-            f"  {entry['title'][:25]:<26}{decision:<14}{evidence:<15}{score:>5}"
+            f"  {entry['title'][:25]:<26}{decision:<14}{evidence:<15}{score:>12}"
         )
 
+    # Why each failing row failed. The table has room for a decision and
+    # a number, not a reason, and a reader who can see `FAIL` but not
+    # what caused it has to go and run something else — which for a
+    # blocking critical failure meant the cause appeared on no surface
+    # this module renders.
+    failing = [e for e in summary["categories"] if e["decision"] == CAT_FAIL]
+    if failing:
+        lines.append("")
+        for entry in failing:
+            lines.extend(_wrap(f"{entry['title']}: {entry['detail']}", width))
+
     lines.append("")
-    scope = summary["claim_scope"]
+    scope = summary["dimension_scope"]
     lines.extend(_wrap(f"scope: {scope['statement']}", width))
     if any(entry.get("coverage") == "partial" for entry in summary["categories"]):
         lines.append("  * partial coverage - see limitation for what is excluded")

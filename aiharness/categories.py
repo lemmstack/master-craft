@@ -236,6 +236,31 @@ SECURITY_RULE_IDS: Tuple[str, ...] = (
     "repo.link.escapes-repository",
 )
 
+#: Which dimension owns each scorecard critical failure.
+#:
+#: Critical failures do not travel as findings — the scorecard carries
+#: them in its own ``critical_failures`` list — so nothing routed them
+#: into a dimension and the summary rendered a table of passes beside a
+#: ``fail`` gate, with the blocking reason on no row at all. That is the
+#: same compression this module exists to prevent, arriving through a
+#: channel the finding mapping never saw.
+#:
+#: Mapped explicitly rather than by the ``critical`` prefix, because the
+#: prefix would file every one of them under clarity: a broken link is a
+#: references fact and unparseable frontmatter is a schema fact, and
+#: filing either under clarity puts the right decision on the wrong row.
+CRITICAL_DIMENSIONS: Dict[str, str] = {
+    "critical.insufficient_content": "clarity",
+    "critical.frontmatter_invalid": "schema",
+    "critical.placeholders": "clarity",
+    "critical.broken_links": "references",
+}
+
+#: Where an unrecognised critical failure lands. It must land somewhere
+#: blocking: a new critical check that no summary reports is exactly the
+#: silence this mapping was added to close.
+CRITICAL_FALLBACK = "clarity"
+
 
 def ordered() -> List[Dimension]:
     """Dimensions in presentation order."""
@@ -260,6 +285,19 @@ def dimension_for_rule(rule_id: str) -> Optional[Dimension]:
 def security_relevant(rule_id: str) -> bool:
     """Whether a finding is also a containment fact."""
     return rule_id in SECURITY_RULE_IDS
+
+
+def dimension_for_critical(failure_id: str) -> Dimension:
+    """Which dimension a scorecard critical failure blocks.
+
+    Always returns a dimension. An unmapped critical failure falls back
+    to :data:`CRITICAL_FALLBACK` rather than returning ``None`` the way
+    :func:`dimension_for_rule` does, because the two carry different
+    risks: an unmapped *rule* is advisory and its absence is caught by
+    the catalog test, while an unmapped *critical failure* is blocking
+    and dropping it would restore the exact defect this mapping closes.
+    """
+    return BY_KEY[CRITICAL_DIMENSIONS.get(failure_id, CRITICAL_FALLBACK)]
 
 
 def unmapped_prefixes(rule_ids: Sequence[str]) -> List[str]:

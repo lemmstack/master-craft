@@ -83,8 +83,14 @@ def _cmd_analyze(args) -> int:
         print(render_text(result["summary"]))
     else:
         print(result["report_markdown"], end="")
-    _report_result(args, lookup, result, result["passed"])
-    return OK if result["passed"] else GATE_FAILED
+    # The shared gate, not `result["passed"]`. The two disagreed whenever a
+    # declared expectation failed: `passed` folds in `checks_passed` and
+    # `gate_decision` did not, so `analyze --json` reported
+    # `summary.gate.decision == "pass"` on a resource this command exited 1
+    # on. That is G-09 broken exactly the way A-15 caught it for `compare`.
+    passed = _passed_by_policy(result, policy, None)
+    _report_result(args, lookup, result, passed)
+    return OK if passed else GATE_FAILED
 
 
 def _cmd_compare(args) -> int:
@@ -192,7 +198,9 @@ def _cmd_verify(args) -> int:
     else:
         print("OK" if result.ok else "FAILED")
         print(f"  entries checked: {result.entries_checked}")
-        print(f"  bundle sha256:   {result.bundle_sha256}")
+        print(f"  declared sha256: {result.bundle_sha256}")
+        if result.computed_sha256 != result.bundle_sha256:
+            print(f"  computed sha256: {result.computed_sha256}")
         for failure in result.failures:
             print(f"  - {failure}")
         print(f"  scope: {INTEGRITY_SCOPE}")
@@ -498,6 +506,15 @@ def _cmd_ci(args) -> int:
                 min_score=policy["min_score"],
                 require_valid=policy["require_valid"],
                 policy_name=policy["name"],
+                # Both were dropped, so every repository-wide run
+                # evaluated with the default `report` regardless of what
+                # the resource selected: a path configured `policy:
+                # strict` was silently downgraded on the one surface that
+                # blocks merges. G-09 requires repository-wide CI to
+                # honour the selected policy's treatment of inconclusive
+                # and required evidence like every other path.
+                on_inconclusive=policy["on_inconclusive"],
+                require_bound_evidence=policy["require_bound_evidence"],
             )
         except UnicodeDecodeError:
             failed = True
@@ -526,11 +543,21 @@ def _cmd_ci(args) -> int:
         )
         if result["gate"]:
             line += f" [gate: {result['gate']}]"
+        # The same gate the single-file paths use. This branch used to
+        # read `verdict` alone, so it ignored `policy_decision` entirely:
+        # a one-line production-safety reversal that `compare --policy
+        # strict` exited 1 on was reported NEUTRAL here and merged. G-09
+        # names repository-wide CI as a surface that must reach the same
+        # gate result, and this was the surface that actually blocks a
+        # merge — the weakest of the three rather than the strictest.
+        decision = gate_decision(result, args.fail_on or policy["fail_on"])
+        is_failure = decision["decision"] == "fail"
+        # A run can fail on `policy_decision` while the lexical verdict
+        # stays NEUTRAL, and a line reading NEUTRAL beside exit 1 sends a
+        # reviewer looking for a different failure. Say which rule bit.
+        if is_failure and decision["reasons"]:
+            line += f" [blocked: {'; '.join(decision['reasons'][:2])}]"
         emit(line)
-        fail_on = args.fail_on or policy["fail_on"]
-        is_failure = (
-            verdict == "degraded" and fail_on != "never"
-        ) or (verdict == "mixed" and fail_on == "mixed")
         if is_failure:
             failed = True
         reports.append(_change_report(rel, result, is_failure, line))
@@ -1154,6 +1181,15 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     """
     _add_resource_selection(parser)
     _add_report_flags(parser)
+
+
+def _add_summary_flag(parser: argparse.ArgumentParser) -> None:
+    """Only for the commands that render one.
+
+    It hung off ``_add_common`` and so was accepted by ``check`` too,
+    which builds no summary and silently ignored it. A flag that parses
+    and does nothing is worse than one that errors.
+    """
     parser.add_argument(
         "--summary",
         action="store_true",
@@ -1176,6 +1212,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_analyze = sub.add_parser("analyze", help="review a single resource")
     p_analyze.add_argument("path")
     _add_common(p_analyze)
+    _add_summary_flag(p_analyze)
     p_analyze.set_defaults(func=_cmd_analyze)
 
     p_compare = sub.add_parser("compare", help="evaluate a change to a resource")
@@ -1216,6 +1253,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     _add_common(p_compare)
+    _add_summary_flag(p_compare)
     p_compare.set_defaults(func=_cmd_compare)
 
     p_verify = sub.add_parser(

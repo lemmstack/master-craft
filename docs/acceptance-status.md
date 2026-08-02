@@ -5,7 +5,7 @@ file records which of them execute, and `tests/test_acceptance_scenarios.py`
 is where they run. The counts here are pinned by
 `tests/test_goal_status.py`, so this document cannot drift from the suite.
 
-**Status: 6 of 16 scenarios implemented.** The project-level status in
+**Status: 5 of 16 scenarios implemented.** The project-level status in
 `PROJECT_GOALS.md` — *not yet achieved* — is asserted by a test rather
 than claimed by a sentence.
 
@@ -23,11 +23,11 @@ than claimed by a sentence.
 | A-08 | Underpowered difference → inconclusive | xfail | needs statistical power accounting |
 | A-09 | Purpose-aligned, constraint-violating → fail | xfail | needs a ConstraintContract |
 | A-10 | Workmanship up, safety down → mixed | xfail | needs goal attainment measured separately |
-| A-11 | Unsupported stratum → declared | **passes** | every dimension declines explicitly |
+| A-11 | Unsupported stratum → declared | xfail | needs stratum declaration; nothing spells `unsupported` |
 | A-12 | Stale/drifted binding → stale | xfail | needs evidence freshness records |
 | A-13 | Tampered result bundle → verification failure | **passes** | `aiharness verify` |
 | A-14 | Escape attempt → blocked and recorded | xfail | needs a real isolation boundary |
-| A-15 | API, CLI, CI agree | **passes** | one `gate_decision` implementation |
+| A-15 | API, CLI, CI agree | **passes** | one `gate_decision` implementation; exporters still open |
 | A-16 | Contaminated held-out data → invalid | xfail | needs held-out sets |
 
 Unimplemented scenarios are `xfail(strict=True)`, not skipped. A skip is
@@ -46,6 +46,51 @@ surfaces call it.
 
 This is the argument for wiring the table before building anything else:
 it found a defect in code that had already passed review.
+
+Extending the same scenario to the surfaces it names then found two
+more, both of the same shape and both worse:
+
+- **`analyze` reported a gate it did not use.** A failed expectation
+  check sets `passed` false and exits 1, but `policy.passed` — all
+  `gate_decision` read — covers only the score floor and validation
+  errors. So `analyze --json` reported `summary.gate.decision == "pass"`
+  on a resource the command exited 1 on. Identical to the original
+  defect, one subcommand over, reintroduced by the field added to report
+  the fix.
+- **Repository-wide CI was the most permissive surface, not the
+  strictest.** Its per-file branch gated on `verdict` alone and never
+  read `policy_decision`, and it dropped `on_inconclusive` and
+  `require_bound_evidence` when calling `evaluate_change` — so a path
+  configured `policy: strict` was silently evaluated as `report`. A
+  one-line production-safety reversal that `compare --policy strict`
+  exits 1 on was reported `NEUTRAL` and merged. The surface with teeth
+  had the weakest gate.
+
+All three surfaces now route through `_passed_by_policy` →
+`gate_decision`. The remaining A-15 gap is the exporters: SARIF, JUnit,
+and code-quality output still derive their own status.
+
+## What the summary itself was hiding
+
+Scorecard critical failures travel in `critical_failures`, not as
+findings, and `build_summary` read only findings. A resource whose
+`card.valid` was false — failing the repository layer, the workmanship
+decision, and the gate — rendered nine rows of
+`pass`/`inconclusive`/`not assessed` with the cause on none of them:
+
+```
+gate: fail (policy: default)
+workmanship: bad    goal attainment: inconclusive
+  Schema validity           pass          authoritative    100 (lint)
+  ... every remaining row passing
+```
+
+An all-clear table for a resource the gate had just rejected is the same
+compression as reporting a bare pass, arriving through a channel the
+finding mapping never saw. Critical failures are now mapped per
+dimension — `critical.broken_links` to references, not to clarity, which
+is where the rule prefix would have filed it — and every failing row
+prints its reason.
 
 ## Two gaps this repository should not close on its own
 
@@ -85,6 +130,15 @@ and what infrastructure is acceptable.
 
 Until then A-14 stays xfail and `security` reports `partial` coverage
 with containment checks only.
+
+**Only the isolation clause is deferred.** G-06 opens with evidence
+binding — model and provider identity, settings, seeds, tool schemas,
+permissions, environment, dependencies, runtime, collection order, and
+staleness on drift — and none of that waits on an owner decision. A-12
+is xfail for that half, and the result bundle currently binds baseline,
+candidate, policy, layers, and gaps but records none of those fields. It
+is ordinary open work, not a governance question, and listing G-06 among
+the deferrals should not be read as covering it.
 
 ## What the security dimension does and does not check
 

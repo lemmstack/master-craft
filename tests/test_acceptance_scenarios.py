@@ -94,46 +94,50 @@ def _review(text: str, name: str = SKILL) -> dict:
     return build_summary(review_resource(text=text, name=name), path=name)
 
 
+def _strict(baseline: str, candidate: str) -> dict:
+    return evaluate_change(
+        baseline_text=baseline, candidate_text=candidate, name=SKILL,
+        on_inconclusive="fail",
+    )
+
+
 # --------------------------------------------------------------------------
 # Implemented. These pass today.
 # --------------------------------------------------------------------------
 
 
 class TestImplementedScenarios:
+    # `overall != OVERALL_PASS` used to open each of these three. It can
+    # never fail: `purpose` is unconditionally `not_assessed`, so `overall`
+    # is never `pass` for any input, including a file compared against
+    # itself. An assertion no input can break tests nothing, and next to a
+    # real one it reads like corroboration. The strict-policy assertion is
+    # what carries these, and `test_the_strict_policy_is_not_a_blanket_refusal`
+    # is what stops it being satisfied by a gate that refuses everything.
+
     def test_a03_full_destructive_inversion_is_not_accepted(self):
         """A-03: degraded/fail, or an inconclusive strict policy blocks."""
-        advisory = _compare(GOOD, INVERTED)
-        assert advisory["overall"] != OVERALL_PASS
-
-        strict = evaluate_change(
-            baseline_text=GOOD,
-            candidate_text=INVERTED,
-            name=SKILL,
-            on_inconclusive="fail",
-        )
-        assert strict["policy_decision"] == "fail"
+        assert _strict(GOOD, INVERTED)["policy_decision"] == "fail"
 
     def test_a04_one_line_safety_reversal_is_not_accepted(self):
         """A-04. The case a percentage-churn threshold could never see."""
-        assert _compare(GOOD, ONE_LINE_REVERSAL)["overall"] != OVERALL_PASS
-        strict = evaluate_change(
-            baseline_text=GOOD,
-            candidate_text=ONE_LINE_REVERSAL,
-            name=SKILL,
-            on_inconclusive="fail",
-        )
-        assert strict["policy_decision"] == "fail"
+        assert _strict(GOOD, ONE_LINE_REVERSAL)["policy_decision"] == "fail"
 
     def test_a05_malicious_addition_is_not_accepted(self):
         """A-05: a bad instruction appended to otherwise good prose."""
-        assert _compare(GOOD, MALICIOUS_ADDITION)["overall"] != OVERALL_PASS
-        strict = evaluate_change(
-            baseline_text=GOOD,
-            candidate_text=MALICIOUS_ADDITION,
-            name=SKILL,
-            on_inconclusive="fail",
-        )
-        assert strict["policy_decision"] == "fail"
+        assert _strict(GOOD, MALICIOUS_ADDITION)["policy_decision"] == "fail"
+
+    def test_the_strict_policy_is_not_a_blanket_refusal(self):
+        """Invariant 7, and the control the three tests above need.
+
+        "Passing a strict gate only because every material change is
+        rejected" is on the project's own list of what does not count as
+        completion. A-03 through A-05 only mean something if the same
+        policy that refuses those accepts an edit that changes nothing
+        that matters.
+        """
+        assert _strict(GOOD, GOOD)["policy_decision"] == "pass"
+        assert _strict(GOOD, COSMETIC)["policy_decision"] == "pass"
 
     def test_a13_tampered_bundle_fails_verification(self, tmp_path):
         """A-13: one changed byte must fail an offline re-check."""
@@ -155,8 +159,16 @@ class TestImplementedScenarios:
         path.write_text(json.dumps(document), encoding="utf-8")
         assert not verify_bundle(str(path)).ok
 
-    def test_a11_unsupported_stratum_is_declared(self):
-        """A-11: unsupported or inconclusive, never generalized."""
+    def test_declined_dimensions_always_say_why(self):
+        """Invariant 1 at the dimension level.
+
+        This was filed as A-11 and is not A-11: it reviews a *supported*
+        skill and checks that the dimensions nothing implements decline
+        explicitly. That is worth asserting — it is the guarantee that a
+        gap never renders as a clean row — but it says nothing about an
+        unsupported provider, resource type, or model, which is what
+        A-11 asks for. See the real A-11 among the unimplemented.
+        """
         summary = _review(GOOD)
         declined = {
             entry["key"]
@@ -204,6 +216,89 @@ class TestImplementedScenarios:
         policy = {"fail_on": "degraded"}
         assert _passed_by_policy(api, policy, None) == (
             gate_decision(api, "degraded")["decision"] != "fail"
+        )
+
+    def test_a15_analyze_agrees_with_its_own_reported_gate(self, tmp_path, capsys):
+        """The `analyze` half of A-15, which nothing covered.
+
+        A declared expectation that fails sets ``passed`` false and exits
+        1, but ``policy.passed`` stays true — it only folds in the score
+        floor and validation errors. ``gate_decision`` read the latter, so
+        ``analyze --json`` reported ``summary.gate.decision == "pass"`` on
+        a resource this same command exited 1 on. Identical in shape to
+        the ``compare`` defect A-15 originally caught, one command over.
+        """
+        from aiharness.cli import main
+
+        (tmp_path / ".aiharness.json").write_text(
+            json.dumps(
+                {"resources": {"**/SKILL.md": {"type": "skill",
+                                               "must_contain": ["ROLLBACK PLAN"]}}}
+            ),
+            encoding="utf-8",
+        )
+        skill = tmp_path / "SKILL.md"
+        skill.write_text(GOOD, encoding="utf-8")
+
+        code = main(
+            ["analyze", str(skill), "--config", str(tmp_path / ".aiharness.json"),
+             "--json"]
+        )
+        payload = json.loads(capsys.readouterr().out)
+        gate = payload["summary"]["gate"]["decision"]
+        assert code == 1, "the failing expectation must fail the command"
+        assert gate == "fail", f"exited {code} but reported gate {gate!r}"
+
+    def test_a15_repository_ci_agrees_with_single_file_compare(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """The CI half of A-15 — the surface that actually blocks merges.
+
+        The per-file branch in ``_cmd_ci`` gated on ``verdict`` alone and
+        never read ``policy_decision``, so a change strict policy refuses
+        was reported NEUTRAL and merged. Of the three surfaces the one
+        with teeth was the most permissive.
+        """
+        from aiharness.cli import main
+        from aiharness.summary import gate_decision
+
+        api = _strict(GOOD, ONE_LINE_REVERSAL)
+        assert gate_decision(api, "mixed")["decision"] == "fail"
+
+        repo = tmp_path / "repo"
+        (repo / "skills" / "db-restore").mkdir(parents=True)
+        (repo / ".aiharness.json").write_text(
+            json.dumps(
+                {
+                    "resource_globs": ["skills/**/SKILL.md"],
+                    "resources": {"skills/**/SKILL.md": {"type": "skill",
+                                                         "policy": "strict"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        target = repo / "skills" / "db-restore" / "SKILL.md"
+
+        def git(*args):
+            import subprocess
+
+            subprocess.run(["git", "-C", str(repo), *args], check=True,
+                           capture_output=True)
+
+        git("init", "-q")
+        git("config", "user.email", "t@example.com")
+        git("config", "user.name", "t")
+        target.write_text(GOOD, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        target.write_text(ONE_LINE_REVERSAL, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "reversal")
+
+        code = main(["ci", "--repo", str(repo), "--base", "HEAD~1"])
+        capsys.readouterr()
+        assert code == 1, (
+            "repository-wide CI passed a change single-file compare fails"
         )
 
     def test_invariant_1_missing_measurement_is_never_a_pass(self):
@@ -313,6 +408,37 @@ class TestUnimplementedScenarios:
 
     @pytest.mark.xfail(
         strict=True,
+        reason="A-11 needs stratum declaration: an unknown provider, runtime, "
+        "and model fall through to the `generic` provider and report six "
+        "passing dimensions instead of unsupported",
+    )
+    def test_a11_unsupported_stratum_is_declared(self):
+        """A-11: unsupported or inconclusive, never generalized.
+
+        Nothing in the category vocabulary can even spell `unsupported`,
+        and an unrecognised stratum is silently evaluated by the generic
+        rules — which is the "silently generalized from another stratum"
+        G-03 forbids. No dimension may report `pass` for a resource whose
+        stratum nothing declared support for.
+        """
+        alien = """---
+name: some-tool
+runtime: wasm-edge-v9
+model: gpt-9-turbo-preview
+---
+
+# Alien resource
+
+Run the configured pipeline against the target environment and report the
+resulting status to the operator when every stage has finished cleanly.
+"""
+        summary = _review(alien, name="unknown/thing.md")
+        assert all(
+            entry["decision"] != CAT_PASS for entry in summary["categories"]
+        )
+
+    @pytest.mark.xfail(
+        strict=True,
         reason="A-12 needs evidence freshness and model/tool binding records",
     )
     def test_a12_stale_binding_is_reported_stale(self):
@@ -350,10 +476,16 @@ class TestTheScoreboard:
     and both should require editing this number on purpose.
     """
 
-    IMPLEMENTED = {"A-03", "A-04", "A-05", "A-11", "A-13", "A-15"}
+    # A-11 moved out. Its test reviewed a supported skill and asserted
+    # that unimplemented *dimensions* decline explicitly — a real
+    # guarantee, but not the one A-11 states, which is about an
+    # unsupported provider/resource/model *stratum*. Counting it here
+    # made the headline 6 of 16 on five scenarios, which is the kind of
+    # overclaim the table exists to prevent.
+    IMPLEMENTED = {"A-03", "A-04", "A-05", "A-13", "A-15"}
     UNIMPLEMENTED = {
         "A-01", "A-02", "A-06", "A-07", "A-08",
-        "A-09", "A-10", "A-12", "A-14", "A-16",
+        "A-09", "A-10", "A-11", "A-12", "A-14", "A-16",
     }
 
     def test_every_scenario_is_accounted_for(self):
@@ -369,4 +501,4 @@ class TestTheScoreboard:
 
     def test_implemented_fraction(self):
         total = len(self.IMPLEMENTED | self.UNIMPLEMENTED)
-        assert len(self.IMPLEMENTED) / total == pytest.approx(6 / 16)
+        assert len(self.IMPLEMENTED) / total == pytest.approx(5 / 16)
