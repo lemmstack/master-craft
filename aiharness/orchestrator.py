@@ -29,6 +29,7 @@ from aiharness.quality import (
     LayerDecision,
     QualityAssessment,
     assess_layers,
+    claim_scope,
 )
 from aiharness.detect import Resource, load_resource, resource_from_text
 from aiharness.expectations import checks_pass, run_expectation_checks
@@ -221,6 +222,9 @@ def review_resource(
     return {
         "provider": provider_info,
         "quality_decision": snapshot.snapshot,
+        "workmanship_decision": snapshot.workmanship,
+        "goal_attainment_decision": snapshot.goal_attainment,
+        "claim_scope": claim_scope(snapshot_layers),
         "layers": [layer.as_dict() for layer in snapshot_layers],
         "findings": [f.as_dict() for f in findings],
         "validation_errors": [f.rule_id for f in error_findings],

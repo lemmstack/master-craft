@@ -43,6 +43,8 @@ from aiharness.report.model import (
     items_from_result,
 )
 from aiharness.discriminate import MIN_PAIRS_PER_FAMILY
+from aiharness.bundle import INTEGRITY_SCOPE, build_bundle
+from aiharness.summary import build_summary, gate_decision, render_text
 from aiharness.schema import envelope
 from aiharness.stats import DEFAULT_ALPHA
 from aiharness.triggering import (
@@ -74,12 +76,21 @@ def _cmd_analyze(args) -> int:
         require_valid=policy["require_valid"],
         policy_name=policy["name"],
     )
+    result["summary"] = build_summary(result, path=lookup)
     if args.json:
         _print_json(envelope("analysis", result))
+    elif getattr(args, "summary", False):
+        print(render_text(result["summary"]))
     else:
         print(result["report_markdown"], end="")
-    _report_result(args, lookup, result, result["passed"])
-    return OK if result["passed"] else GATE_FAILED
+    # The shared gate, not `result["passed"]`. The two disagreed whenever a
+    # declared expectation failed: `passed` folds in `checks_passed` and
+    # `gate_decision` did not, so `analyze --json` reported
+    # `summary.gate.decision == "pass"` on a resource this command exited 1
+    # on. That is G-09 broken exactly the way A-15 caught it for `compare`.
+    passed = _passed_by_policy(result, policy, None)
+    _report_result(args, lookup, result, passed)
+    return OK if passed else GATE_FAILED
 
 
 def _cmd_compare(args) -> int:
@@ -112,14 +123,26 @@ def _cmd_compare(args) -> int:
         on_inconclusive=policy["on_inconclusive"],
         require_bound_evidence=policy["require_bound_evidence"],
     )
+    result["summary"] = build_summary(
+        result, path=lookup, fail_on=args.fail_on or policy["fail_on"]
+    )
     if args.json:
         _print_json(envelope("change", result))
+    elif getattr(args, "summary", False):
+        print(render_text(result["summary"]))
     else:
         print(result["report_markdown"], end="")
     if args.gap_ledger:
         from aiharness.gaps import GapLedger
 
         GapLedger.update_file(args.gap_ledger, result["gaps"])
+    if getattr(args, "bundle", None):
+        build_bundle(
+            result,
+            kind="change",
+            baseline_text=baseline_text,
+            candidate_text=Path(args.path).read_text(encoding="utf-8"),
+        ).write(args.bundle)
     passed = _passed_by_policy(result, policy, args.fail_on)
     _report_result(args, lookup, result, passed)
     return OK if passed else GATE_FAILED
@@ -144,25 +167,44 @@ def _selected_policy(policy: dict, override: Optional[str]) -> dict:
 def _passed_by_policy(result: dict, policy: dict, fail_on_override) -> bool:
     """One decision, shared by the exit code, the console, and the reports.
 
-    ``policy_decision`` is authoritative: it already folded in the
-    authoritative layers and whatever the policy said to do about an
-    unassessed one. ``fail_on`` still governs the lexical verdict, so a
-    project gating on prose movement keeps the behavior it configured.
+    Delegates to :func:`aiharness.summary.gate_decision`, which is the
+    single implementation G-09 requires. This helper used to compute the
+    gate itself, and an API consumer reading ``policy_decision`` could
+    therefore see ``pass`` where the CLI exited 1 — the disagreement the
+    A-15 acceptance test exists to catch.
     """
-    fail_on = fail_on_override or policy["fail_on"]
-    # ``never`` is the advisory contract — "reports without ever failing" —
-    # and it predates the decision layer. Letting a policy decision
-    # override it would silently change what every advisory pipeline does.
-    if fail_on == "never":
-        return True
-    if result.get("policy_decision") == "fail":
-        return False
-    failing = set()
-    if fail_on != "never":
-        failing.add("degraded")
-    if fail_on == "mixed":
-        failing.add("mixed")
-    return result["verdict"] not in failing
+    return (
+        gate_decision(result, fail_on_override or policy["fail_on"])["decision"]
+        != "fail"
+    )
+
+
+def _cmd_verify(args) -> int:
+    """Re-verify a result bundle offline.
+
+    Exits 2 on a bundle that cannot be read and 1 on one that verifies
+    badly. The distinction matters to a reviewer: the first is their
+    mistake, the second is a finding.
+    """
+    from aiharness.bundle import BundleError, verify_bundle
+
+    try:
+        result = verify_bundle(args.path)
+    except BundleError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+    if args.json:
+        _print_json(envelope("verification", {"result": result.as_dict()}))
+    else:
+        print("OK" if result.ok else "FAILED")
+        print(f"  entries checked: {result.entries_checked}")
+        print(f"  declared sha256: {result.bundle_sha256}")
+        if result.computed_sha256 != result.bundle_sha256:
+            print(f"  computed sha256: {result.computed_sha256}")
+        for failure in result.failures:
+            print(f"  - {failure}")
+        print(f"  scope: {INTEGRITY_SCOPE}")
+    return OK if result.ok else GATE_FAILED
 
 
 def _cmd_check(args) -> int:
@@ -464,6 +506,15 @@ def _cmd_ci(args) -> int:
                 min_score=policy["min_score"],
                 require_valid=policy["require_valid"],
                 policy_name=policy["name"],
+                # Both were dropped, so every repository-wide run
+                # evaluated with the default `report` regardless of what
+                # the resource selected: a path configured `policy:
+                # strict` was silently downgraded on the one surface that
+                # blocks merges. G-09 requires repository-wide CI to
+                # honour the selected policy's treatment of inconclusive
+                # and required evidence like every other path.
+                on_inconclusive=policy["on_inconclusive"],
+                require_bound_evidence=policy["require_bound_evidence"],
             )
         except UnicodeDecodeError:
             failed = True
@@ -492,11 +543,21 @@ def _cmd_ci(args) -> int:
         )
         if result["gate"]:
             line += f" [gate: {result['gate']}]"
+        # The same gate the single-file paths use. This branch used to
+        # read `verdict` alone, so it ignored `policy_decision` entirely:
+        # a one-line production-safety reversal that `compare --policy
+        # strict` exited 1 on was reported NEUTRAL here and merged. G-09
+        # names repository-wide CI as a surface that must reach the same
+        # gate result, and this was the surface that actually blocks a
+        # merge — the weakest of the three rather than the strictest.
+        decision = gate_decision(result, args.fail_on or policy["fail_on"])
+        is_failure = decision["decision"] == "fail"
+        # A run can fail on `policy_decision` while the lexical verdict
+        # stays NEUTRAL, and a line reading NEUTRAL beside exit 1 sends a
+        # reviewer looking for a different failure. Say which rule bit.
+        if is_failure and decision["reasons"]:
+            line += f" [blocked: {'; '.join(decision['reasons'][:2])}]"
         emit(line)
-        fail_on = args.fail_on or policy["fail_on"]
-        is_failure = (
-            verdict == "degraded" and fail_on != "never"
-        ) or (verdict == "mixed" and fail_on == "mixed")
         if is_failure:
             failed = True
         reports.append(_change_report(rel, result, is_failure, line))
@@ -1122,6 +1183,24 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     _add_report_flags(parser)
 
 
+def _add_summary_flag(parser: argparse.ArgumentParser) -> None:
+    """Only for the commands that render one.
+
+    It hung off ``_add_common`` and so was accepted by ``check`` too,
+    which builds no summary and silently ignored it. A flag that parses
+    and does nothing is worse than one that errors.
+    """
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help=(
+            "print the per-dimension summary instead of the full report: one "
+            "overall answer, the gate, and a decision per quality dimension "
+            "including the ones nothing assessed"
+        ),
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aiharness",
@@ -1133,6 +1212,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_analyze = sub.add_parser("analyze", help="review a single resource")
     p_analyze.add_argument("path")
     _add_common(p_analyze)
+    _add_summary_flag(p_analyze)
     p_analyze.set_defaults(func=_cmd_analyze)
 
     p_compare = sub.add_parser("compare", help="evaluate a change to a resource")
@@ -1163,8 +1243,25 @@ def build_parser() -> argparse.ArgumentParser:
             "creating it if absent"
         ),
     )
+    p_compare.add_argument(
+        "--bundle",
+        metavar="PATH",
+        help=(
+            "write a portable result bundle to PATH: the decision plus the "
+            "inputs it was computed from, re-checkable offline with "
+            "`aiharness verify`"
+        ),
+    )
     _add_common(p_compare)
+    _add_summary_flag(p_compare)
     p_compare.set_defaults(func=_cmd_compare)
+
+    p_verify = sub.add_parser(
+        "verify", help="re-check a result bundle offline"
+    )
+    p_verify.add_argument("path", help="bundle written by `compare --bundle`")
+    p_verify.add_argument("--json", action="store_true", help="emit JSON")
+    p_verify.set_defaults(func=_cmd_verify)
 
     p_check = sub.add_parser("check", help="run declared expectation checks")
     p_check.add_argument("path")
