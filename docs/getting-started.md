@@ -1,172 +1,133 @@
 # Getting started
 
-[Documentation home](README.md) · [CLI reference](cli-reference.md) ·
-[Configuration](configuration.md)
+[Documentation home](README.md) · [How to use aiharness](how-to-use.md) ·
+[CLI reference](cli-reference.md)
 
-This guide takes a repository from source installation to a change-aware gate.
+This guide gets `aiharness` installed and runs a first analysis. It takes about
+five minutes.
 
-## Prerequisites
+## 1. Check the prerequisites
 
-| Requirement | Needed for |
-|---|---|
-| Python 3.10+ | All commands |
-| Git | `compare --git-base`, `ci`, and differential `graph --base` |
-| Full branch history | Accurate merge-base attribution |
-| Bash | Optional shell-script syntax validation; Python scripts use `compile()` |
+You need:
 
-The deterministic analysis path does not need network access or model
-credentials.
+- Python 3.10 or newer;
+- Git;
+- access to this GitHub repository (it is currently private).
 
-## Install from the repository
+```bash
+python --version
+git --version
+```
+
+Git is required for installation from GitHub and for revision-aware commands.
+Static analysis does not need model credentials, API keys, or network access
+after installation.
+
+## 2. Clone the repository
 
 ```bash
 git clone https://github.com/lemmstack/master-craft.git
 cd master-craft
+```
+
+## 3. Create and activate a virtual environment
+
+macOS or Linux:
+
+```bash
 python -m venv .venv
 source .venv/bin/activate
+```
+
+Windows PowerShell:
+
+```powershell
+py -3.10 -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+## 4. Install and verify the CLI
+
+```bash
 python -m pip install -e .
 aiharness --version
 ```
 
-For development:
+`-e` installs the working copy in editable mode. Pulling repository updates is
+enough to update the code used by the active environment.
+
+## 5. Run the first analysis
 
 ```bash
-python -m pip install -c constraints.txt -e ".[dev]"
-python -m pytest
+aiharness analyze examples/agents/code-reviewer.md --summary
 ```
 
-## Analyze one resource
+This example is covered by the repository's `.aiharness.json`. The command
+validates the file, applies the matching expectations and policy, and prints a
+short decision table.
+
+To see every finding and metric instead:
 
 ```bash
 aiharness analyze examples/agents/code-reviewer.md
 ```
 
-The default human report contains:
+## 6. Analyze a file in another repository
 
-1. detected resource type and provider;
-2. authoritative findings;
-3. score, grade, validity, and metric table;
-4. exact expectation results, when configured;
-5. the effective policy and pass/fail result.
-
-Use JSON when another tool consumes the result:
+Keep the virtual environment active, change to the repository you want to
+inspect, and pass the resource path:
 
 ```bash
-aiharness analyze examples/agents/code-reviewer.md --json > analysis.json
+cd /path/to/your/repository
+aiharness analyze skills/example/SKILL.md --summary
 ```
 
-Every JSON document has `schema_version`, `schema`, and `kind` fields. See
-[Python integration](python-api.md#versioned-json-envelope) for compatibility
-rules.
+A configuration file is optional. Without one, `aiharness` uses its built-in
+resource discovery and default policy.
 
-## Add a project configuration
+## 7. Add project-specific requirements (optional)
 
-Create `.aiharness.json` at the repository root:
+Create `.aiharness.json` at the root of the repository being inspected:
 
 ```json
 {
-  "neutral_band": 1.0,
-  "new_resource_min_score": 70,
   "resources": {
     "prompts/**/*.md": {
       "must_not_contain": ["TODO"],
       "max_tokens": 2000,
       "policy": "default"
-    },
-    "agents/**/*.md": {
-      "required_sections": ["Rules"],
-      "policy": "strict"
     }
   }
 }
 ```
 
-Configuration is strict: duplicate keys, unknown keys, invalid ranges, and
-malformed value types are usage errors rather than silently ignored settings.
-See the [configuration reference](configuration.md) for the full schema and
-glob precedence.
-
-## Compare a revision
-
-Compare two files:
+Then run:
 
 ```bash
-aiharness compare candidate.md --baseline baseline.md
+aiharness check prompts/example.md
+aiharness analyze prompts/example.md --summary
 ```
 
-Or read the baseline from Git:
+`check` runs only the requirements declared in `.aiharness.json`. `analyze`
+also runs provider validation, repository checks, lexical metrics, and the
+selected policy.
 
-```bash
-aiharness compare prompts/summarize.md \
-  --git-base origin/main \
-  --repo .
-```
+## 8. Read the result correctly
 
-The result deliberately reports two decisions:
+| Exit status | Meaning |
+|---:|---|
+| `0` | The selected gate did not fail |
+| `1` | An analysis or policy gate failed |
+| `2` | The command, configuration, file, or Git environment was invalid |
 
-| Field | Meaning |
-|---|---|
-| `direction` | Whether the revision moved the resource forward, backward, both ways, or not materially |
-| `verdict` | Whether policy allows the candidate |
-| `gate` | The non-compensable rule that forced a failing verdict, if any |
+Exit `0` is not a universal quality certificate. The current implementation
+can validate covered schemas, repository structure, exact expectations, and
+recorded behavior. It cannot generally determine whether arbitrary instruction
+text is semantically correct or achieves its intended purpose. The summary
+reports unassessed dimensions explicitly; the default policy may report an
+inconclusive result without failing.
 
-A change can be `direction: improved` and `verdict: degraded` when it fixes real
-problems but leaves the candidate below an absolute floor.
-
-## Analyze the repository
-
-```bash
-aiharness graph --repo .
-```
-
-This follows relative Markdown references, validates fragments and containment,
-finds cycles and orphan references, validates declared shell/Python helpers, and
-estimates eager and transitive context size.
-
-For pull requests, prefer differential mode:
-
-```bash
-aiharness graph --repo . --base origin/main
-```
-
-Only introduced errors fail in differential mode; inherited findings remain
-visible without blocking every unrelated change.
-
-## Gate all changed resources
-
-```bash
-git fetch origin main
-aiharness ci --repo . --base origin/main
-```
-
-```mermaid
-sequenceDiagram
-    participant Dev as Developer
-    participant Git as Git history
-    participant Harness as aiharness
-    participant CI as Policy gate
-    Dev->>Git: Edit AI resources
-    Harness->>Git: Resolve merge base
-    Harness->>Harness: Analyze baseline and candidate symmetrically
-    Harness->>CI: Direction, verdict, findings, artifacts
-    CI-->>Dev: Pass, review, or fail
-```
-
-`ci` discovers changed resources from the configured globs, uses the merge base
-as the comparison point, applies the most-specific expectation and policy, and
-returns:
-
-- `0` when every changed resource passes;
-- `1` when at least one configured gate fails;
-- `2` for invalid configuration, missing files, or another usage error.
-
-Deleted resources are reported and skipped. A new resource has no relative
-baseline, so it must satisfy provider/repository validity, its policy floor, and
-any matching expectations.
-
-## Next steps
-
-- Add pull-request automation with [CI and reports](ci-and-reports.md).
-- Understand score and gate semantics in [Analysis model](analysis-model.md).
-- Review exact format coverage in [Provider support](providers.md).
-- Add recorded task evidence with [Behavioral evaluation](behavioral-evaluation.md).
+The current proof status is tracked in
+[Acceptance status](acceptance-status.md). Continue with
+[How to use aiharness](how-to-use.md) for the normal analyze, compare, and CI
+workflows.
