@@ -60,7 +60,7 @@ six discordant tasks before any comparison can reach `alpha=0.05`. See
 
 ## Quick start
 
-Requirements: Python 3.10 or newer and Git for revision-aware commands.
+Requirements: Python 3.10 or newer, Git, and access to this repository.
 
 ```bash
 git clone https://github.com/lemmstack/master-craft.git
@@ -69,19 +69,16 @@ python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
 
-aiharness analyze examples/agents/code-reviewer.md
-aiharness compare examples/prompts/summarize.md --git-base origin/main
-aiharness graph --repo .
-aiharness trigger --repo .
-aiharness discriminate
-aiharness ci --base origin/main
+aiharness analyze examples/agents/code-reviewer.md --summary
 ```
 
-Exit status `0` means the command passed, `1` means an analysis or policy gate
-failed, and `2` means the invocation or configuration was invalid.
+That first run prints the gate plus every quality dimension, including the
+dimensions the current implementation cannot assess. Exit status `0` means the
+selected gate did not fail; it is not a universal semantic-quality certificate.
 
-See the [getting-started guide](docs/getting-started.md) for a first project
-configuration and an end-to-end workflow.
+Follow [Getting started](docs/getting-started.md) for installation and the first
+project configuration. Use [How to use aiharness](docs/how-to-use.md) for the
+normal analyze, compare, repository, behavioral, reporting, and CI workflows.
 
 ## Documentation
 
@@ -89,6 +86,7 @@ configuration and an end-to-end workflow.
 |---|---|
 | [Documentation map](docs/README.md) | Choose the shortest path through the guides |
 | [Getting started](docs/getting-started.md) | Install, configure, analyze, compare, and gate a first resource |
+| [How to use](docs/how-to-use.md) | Follow the normal analyze, compare, repository, behavioral, and CI workflows |
 | [Analysis model](docs/analysis-model.md) | Understand layers, scores, validity, direction, verdicts, and suppressions |
 | [Evidence model](docs/evidence-model.md) | See which layer can decide what, and which questions none of them answer |
 | [Discrimination report](docs/discrimination-report.md) | Read the measured separation for each layer |
@@ -101,6 +99,7 @@ configuration and an end-to-end workflow.
 | [Collecting transcripts](docs/collecting-transcripts.md) | Record agent runs with a runner and sandbox, then commit them for replay |
 | [CI and reports](docs/ci-and-reports.md) | Integrate GitHub Actions, GitLab CI, SARIF, Code Quality, and JUnit |
 | [Python integration](docs/python-api.md) | Embed the harness in an orchestrator or add a provider adapter |
+| [Acceptance status](docs/acceptance-status.md) | See which canonical acceptance scenarios are proven today |
 | [Validation and limitations](docs/validation-and-limitations.md) | Interpret the evidence suite and avoid claims it does not support |
 | [Troubleshooting](docs/troubleshooting.md) | Diagnose common configuration, history, encoding, and transcript failures |
 | [Benchmark corpus](benchmarks/README.md) | Maintain mutation and false-positive regression fixtures |
