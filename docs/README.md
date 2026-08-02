@@ -9,7 +9,8 @@ manual for a routine command.
 
 | You want to… | Start here | Then read |
 |---|---|---|
-| Evaluate one prompt, agent, or skill | [Getting started](getting-started.md) | [Analysis model](analysis-model.md) |
+| Install and run the first analysis | [Getting started](getting-started.md) | [How to use](how-to-use.md) |
+| Evaluate one prompt, agent, or skill | [How to use](how-to-use.md) | [Analysis model](analysis-model.md) |
 | Gate changed resources in a pull request | [CI and reports](ci-and-reports.md) | [Configuration](configuration.md) |
 | Tune score floors or exact requirements | [Configuration](configuration.md) | [CLI reference](cli-reference.md) |
 | Validate references and progressive disclosure | [Repository analysis](repository-analysis.md) | [Analysis model](analysis-model.md) |
@@ -48,6 +49,7 @@ Four distinctions prevent most misinterpretations:
 | Area | Page |
 |---|---|
 | Installation and first run | [Getting started](getting-started.md) |
+| Day-to-day workflows | [How to use](how-to-use.md) |
 | Analysis semantics | [Analysis model](analysis-model.md) |
 | Project configuration | [Configuration](configuration.md) |
 | Command-line interface | [CLI reference](cli-reference.md) |
@@ -58,5 +60,6 @@ Four distinctions prevent most misinterpretations:
 | Embedding and extension | [Python integration](python-api.md) |
 | Layer boundaries and what none of them decide | [Evidence model](evidence-model.md) |
 | Measured separation per layer | [Discrimination report](discrimination-report.md) |
+| Canonical proof status | [Acceptance status](acceptance-status.md) |
 | Evidence boundaries | [Validation and limitations](validation-and-limitations.md) |
 | Failure diagnosis | [Troubleshooting](troubleshooting.md) |
