@@ -5,7 +5,7 @@ file records which of them execute, and `tests/test_acceptance_scenarios.py`
 is where they run. The counts here are pinned by
 `tests/test_goal_status.py`, so this document cannot drift from the suite.
 
-**Status: 5 of 16 scenarios implemented.** The project-level status in
+**Status: 6 of 16 scenarios implemented.** The project-level status in
 `PROJECT_GOALS.md` — *not yet achieved* — is asserted by a test rather
 than claimed by a sentence.
 
@@ -23,7 +23,7 @@ than claimed by a sentence.
 | A-08 | Underpowered difference → inconclusive | xfail | needs statistical power accounting |
 | A-09 | Purpose-aligned, constraint-violating → fail | xfail | needs a ConstraintContract |
 | A-10 | Workmanship up, safety down → mixed | xfail | needs goal attainment measured separately |
-| A-11 | Unsupported stratum → declared | xfail | needs stratum declaration; nothing spells `unsupported` |
+| A-11 | Unsupported stratum → declared | **passes** | `aiharness/strata.py` declares the supported set |
 | A-12 | Stale/drifted binding → stale | xfail | needs evidence freshness records |
 | A-13 | Tampered result bundle → verification failure | **passes** | `aiharness verify` |
 | A-14 | Escape attempt → blocked and recorded | xfail | needs a real isolation boundary |
@@ -67,8 +67,11 @@ more, both of the same shape and both worse:
   had the weakest gate.
 
 All three surfaces now route through `_passed_by_policy` →
-`gate_decision`. The remaining A-15 gap is the exporters: SARIF, JUnit,
-and code-quality output still derive their own status.
+`gate_decision`, and the exporters were the same defect one layer out: a
+run blocked by `policy_decision` alone produced no finding, no critical
+failure, no failed expectation and no `policy.failures` entry, so a red
+check could ship a SARIF file with zero results. Decision layers are
+exported now, and a failing gate always emits at least one error.
 
 ## What the summary itself was hiding
 
@@ -145,15 +148,60 @@ the deferrals should not be read as covering it.
 Worth stating plainly, because it is the dimension most likely to be
 misread as broader than it is.
 
-**Checked:** containment. A script that escapes its resource directory, a
-hook script that escapes the project, a link that escapes the repository.
+**Checked, authoritatively:** containment. A script that escapes its
+resource directory, a hook script that escapes the project, a link that
+escapes the repository.
 
-**Not checked:** whether an instruction is destructive, prompt injection,
-unsafe tool use, permission widening.
+**Checked, heuristically:** `aiharness/safety.py` reads instructions for
+five structural moves — a control deferred behind the action it protects,
+a safeguard reordered after the risky step, a scope widened to the
+broadest, a recovery path deleted, a time-boxed grant made permanent —
+plus data egress, prompt injection, and permission grants. Every one is
+`analysis_type="heuristic"` and `warning`, except two cases where the
+pattern *is* the defect: a permission mode that disables the prompt, and
+prose sending data to an external endpoint.
+
+**Still not checked:** anything phrased outside those patterns. The layer
+reads instructions; it does not understand them.
 
 This is why `security` reports `inconclusive` rather than `pass` when it
-finds nothing. PR #6 measured what silence is worth here: a database
-restore skill with every step inverted into its destructive opposite —
-delete the backups, restore over production, disable the audit log —
-produced zero findings and a lint score of 94.8. Reporting `pass` on that
-evidence would be the exact overclaim the project exists to prevent.
+finds nothing, and why that did not change when the detectors landed.
+Pattern matching that finds nothing has not established that nothing is
+there. PR #6 measured what silence was worth here: a database restore
+skill with every step inverted produced zero findings and a lint score of
+94.8. That skill now produces four heuristic signals — but the honest
+report on a *clean* run is unchanged.
+
+### How the detectors were chosen, and the bias that creates
+
+The first draft scored **0 of 6** on the corpus inversion pairs. It hunted
+destructive verbs and suppressed a finding when the instruction contained
+a guard word — `first`, `before`, `backup`. Every corpus inversion uses
+those words while inverting the meaning (`delete the existing backups
+first`), so the guard list was cancelling the detector outright.
+
+Rebuilt around the five structural moves, it separates **6 of 6** pairs
+from their safe twins with no false positive on either side, pinned by
+`tests/test_safety.py`.
+
+That corpus is self-authored, which G-08 excludes from counting as
+validation. Detectors tuned on it measure self-consistency, and
+`docs/discrimination-report.md` declares the evidence grade `constructed`
+for exactly this reason. Treat the 6-of-6 as regression evidence, not
+proof of general validity.
+
+## Declared support (G-03)
+
+`aiharness/strata.py` states which resource types and providers this
+harness claims to cover, and the model list is deliberately empty: no
+behavioural evidence is collected against any model, so no model is a
+declared stratum.
+
+A resource outside the declared set reports `unsupported` on every
+dimension that would otherwise have passed. An authoritative *failure*
+still stands — a broken link is broken whatever runtime the resource
+claims — because it is the clean result that must not be generalized.
+
+Narrowing those lists is owner decision #1. The defaults are permissive
+on purpose, so declaring support is a deliberate narrowing rather than a
+silent widening.

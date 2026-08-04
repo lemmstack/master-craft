@@ -50,6 +50,11 @@ CAT_PASS = "pass"
 CAT_FAIL = "fail"
 CAT_INCONCLUSIVE = "inconclusive"
 CAT_NOT_ASSESSED = "not_assessed"
+#: The resource's stratum was never declared supported. Distinct from
+#: ``not_assessed``, which means the check exists but produced nothing:
+#: ``unsupported`` means the check's result would not apply here even if
+#: it ran. G-03 requires the two to stay separable.
+CAT_UNSUPPORTED = "unsupported"
 
 #: Ordering is presentation order in every renderer. Authoritative
 #: dimensions first, then heuristic, then the ones nothing implements —

@@ -40,6 +40,7 @@ from aiharness.categories import (
     CAT_INCONCLUSIVE,
     CAT_NOT_ASSESSED,
     CAT_PASS,
+    CAT_UNSUPPORTED,
     COVERAGE_NONE,
     Dimension,
     dimension_for_critical,
@@ -62,6 +63,9 @@ _RANK = {
     CAT_FAIL: 3,
     CAT_INCONCLUSIVE: 2,
     CAT_NOT_ASSESSED: 2,
+    # Ranked with the other non-answers, never with `pass`. A dimension
+    # whose result would not apply to this stratum has not cleared it.
+    CAT_UNSUPPORTED: 2,
     CAT_PASS: 1,
 }
 
@@ -199,10 +203,26 @@ def build_summary(
     # they are ordinary blocking evidence and every dimension counts them.
     findings.extend(_critical_findings(scorecard))
 
+    # A stratum nothing declared support for cannot be judged by rules
+    # validated on another one. G-03 forbids the silent generalization
+    # that produced six passing dimensions for a resource naming an
+    # unknown runtime and an unknown model.
+    support = payload.get("support") or {}
+    unsupported_reason = (
+        "; ".join(support.get("reasons") or [])
+        if support and not support.get("supported", True)
+        else ""
+    )
+
     categories: List[dict] = []
     for dim in ordered():
         owned = _findings_for(dim, findings)
         decision, detail = _decide(dim, owned)
+        # An authoritative *failure* still stands: a broken link is broken
+        # whatever runtime the resource claims. Only a clean result is
+        # downgraded, because that is the one being generalized.
+        if unsupported_reason and decision == CAT_PASS:
+            decision, detail = CAT_UNSUPPORTED, unsupported_reason
         score = (
             None
             if decision == CAT_NOT_ASSESSED
@@ -236,7 +256,9 @@ def build_summary(
     ]
     not_assessed = [
         entry["key"] for entry in categories
-        if entry["decision"] in (CAT_INCONCLUSIVE, CAT_NOT_ASSESSED)
+        if entry["decision"] in (
+            CAT_INCONCLUSIVE, CAT_NOT_ASSESSED, CAT_UNSUPPORTED
+        )
     ]
 
     return {
@@ -269,6 +291,7 @@ def build_summary(
             ),
         },
         "lint_score": scorecard.get("lint_score"),
+        "support": support,
         "gaps": list(payload.get("gaps") or []),
     }
 
@@ -345,6 +368,7 @@ _LABEL = {
     CAT_FAIL: "FAIL",
     CAT_INCONCLUSIVE: "inconclusive",
     CAT_NOT_ASSESSED: "not assessed",
+    CAT_UNSUPPORTED: "unsupported",
 }
 
 

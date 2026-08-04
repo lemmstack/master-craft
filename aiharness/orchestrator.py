@@ -36,6 +36,7 @@ from aiharness.expectations import checks_pass, run_expectation_checks
 from aiharness.findings import Finding, errors_in, sort_findings
 from aiharness.offload import analyze_offloading
 from aiharness.safety import analyze_safety
+from aiharness.strata import stratum_of, support_report
 from aiharness.providers import get_adapter
 from aiharness.review import render_comparison, render_review
 from aiharness.scorecard import build_scorecard
@@ -223,6 +224,10 @@ def review_resource(
     )
     return {
         "provider": provider_info,
+        # Declared, not inferred. Without this every resource was judged
+        # by the generic rules and reported as though the answer applied
+        # to whatever runtime or model it named.
+        "support": support_report(stratum_of(resource, provider_info)),
         "quality_decision": snapshot.snapshot,
         "workmanship_decision": snapshot.workmanship,
         "goal_attainment_decision": snapshot.goal_attainment,

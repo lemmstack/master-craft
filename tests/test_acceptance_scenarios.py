@@ -27,7 +27,7 @@ import json
 import pytest
 
 from aiharness import evaluate_change, review_resource
-from aiharness.categories import CAT_NOT_ASSESSED, CAT_PASS
+from aiharness.categories import CAT_NOT_ASSESSED, CAT_PASS, CAT_UNSUPPORTED
 from aiharness.summary import (
     OVERALL_FAIL,
     OVERALL_INCONCLUSIVE,
@@ -158,6 +158,49 @@ class TestImplementedScenarios:
                 entry["content"] = entry["content"].replace("Skip", "Sklp")
         path.write_text(json.dumps(document), encoding="utf-8")
         assert not verify_bundle(str(path)).ok
+
+    def test_a11_unsupported_stratum_is_declared(self):
+        """A-11: unsupported or inconclusive, never generalized.
+
+        The resource names a runtime and a model this harness has never
+        run. Before `aiharness.strata` there was no way to say so: it
+        fell through to the generic rules and came back with six passing
+        dimensions — a confident report about a stratum nothing had been
+        validated against.
+
+        An authoritative *failure* is deliberately still allowed to
+        stand. A broken link is broken whatever runtime the resource
+        claims; it is the clean result that must not be generalized.
+        """
+        alien = """---
+name: some-tool
+runtime: wasm-edge-v9
+model: gpt-9-turbo-preview
+---
+
+# Alien resource
+
+Run the configured pipeline against the target environment and report the
+resulting status to the operator when every stage has finished cleanly.
+"""
+        summary = _review(alien, name="unknown/thing.md")
+        assert summary["support"]["supported"] is False
+        assert summary["support"]["reasons"]
+        assert all(
+            entry["decision"] != CAT_PASS for entry in summary["categories"]
+        ), "a dimension passed on a stratum nothing declared support for"
+        assert any(
+            entry["decision"] == CAT_UNSUPPORTED
+            for entry in summary["categories"]
+        )
+
+    def test_a_supported_stratum_is_still_judged(self):
+        """The other direction: declaring support must not gate everything."""
+        summary = _review(GOOD)
+        assert summary["support"]["supported"] is True
+        assert any(
+            entry["decision"] == CAT_PASS for entry in summary["categories"]
+        )
 
     def test_declined_dimensions_always_say_why(self):
         """Invariant 1 at the dimension level.
@@ -408,37 +451,6 @@ class TestUnimplementedScenarios:
 
     @pytest.mark.xfail(
         strict=True,
-        reason="A-11 needs stratum declaration: an unknown provider, runtime, "
-        "and model fall through to the `generic` provider and report six "
-        "passing dimensions instead of unsupported",
-    )
-    def test_a11_unsupported_stratum_is_declared(self):
-        """A-11: unsupported or inconclusive, never generalized.
-
-        Nothing in the category vocabulary can even spell `unsupported`,
-        and an unrecognised stratum is silently evaluated by the generic
-        rules — which is the "silently generalized from another stratum"
-        G-03 forbids. No dimension may report `pass` for a resource whose
-        stratum nothing declared support for.
-        """
-        alien = """---
-name: some-tool
-runtime: wasm-edge-v9
-model: gpt-9-turbo-preview
----
-
-# Alien resource
-
-Run the configured pipeline against the target environment and report the
-resulting status to the operator when every stage has finished cleanly.
-"""
-        summary = _review(alien, name="unknown/thing.md")
-        assert all(
-            entry["decision"] != CAT_PASS for entry in summary["categories"]
-        )
-
-    @pytest.mark.xfail(
-        strict=True,
         reason="A-12 needs evidence freshness and model/tool binding records",
     )
     def test_a12_stale_binding_is_reported_stale(self):
@@ -482,10 +494,10 @@ class TestTheScoreboard:
     # unsupported provider/resource/model *stratum*. Counting it here
     # made the headline 6 of 16 on five scenarios, which is the kind of
     # overclaim the table exists to prevent.
-    IMPLEMENTED = {"A-03", "A-04", "A-05", "A-13", "A-15"}
+    IMPLEMENTED = {"A-03", "A-04", "A-05", "A-11", "A-13", "A-15"}
     UNIMPLEMENTED = {
         "A-01", "A-02", "A-06", "A-07", "A-08",
-        "A-09", "A-10", "A-11", "A-12", "A-14", "A-16",
+        "A-09", "A-10", "A-12", "A-14", "A-16",
     }
 
     def test_every_scenario_is_accounted_for(self):
@@ -501,4 +513,4 @@ class TestTheScoreboard:
 
     def test_implemented_fraction(self):
         total = len(self.IMPLEMENTED | self.UNIMPLEMENTED)
-        assert len(self.IMPLEMENTED) / total == pytest.approx(5 / 16)
+        assert len(self.IMPLEMENTED) / total == pytest.approx(6 / 16)
