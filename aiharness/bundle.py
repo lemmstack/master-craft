@@ -175,12 +175,37 @@ def build_bundle(
             "layers", "layers.json", canonical(payload.get("layers") or [])
         ).with_hash()
     )
+    # The results themselves. Without these a reviewer can prove the
+    # bundle was not edited but cannot check whether the decision follows
+    # from the evidence — which is the question they opened it to answer.
+    # G-10 asks for the evidence graph, and a decision with its inputs but
+    # not its observations is only half of one.
+    entries.append(
+        BundleEntry(
+            "findings", "findings.json", canonical(payload.get("findings") or [])
+        ).with_hash()
+    )
+    scorecard = payload.get("scorecard") or payload.get("candidate") or {}
+    if scorecard:
+        entries.append(
+            BundleEntry("scorecard", "scorecard.json", canonical(scorecard)).with_hash()
+        )
     if payload.get("gaps"):
         entries.append(
             BundleEntry(
                 "gaps", "gaps.json", canonical(payload["gaps"])
             ).with_hash()
         )
+    # G-06 binding. Recorded even when empty, and *especially* then: an
+    # absent environment block reads as "not applicable", while an
+    # explicit one showing no model, no settings and no tool schemas says
+    # plainly that this decision rests on static analysis alone and
+    # generalises to no model.
+    entries.append(
+        BundleEntry(
+            "environment", "environment.json", canonical(_environment(payload))
+        ).with_hash()
+    )
     entries.extend(entry.with_hash() for entry in extra)
 
     decision = {
@@ -206,6 +231,37 @@ def build_bundle(
         entries=entries,
         harness_version=__version__,
     )
+
+
+def _environment(payload: dict) -> dict:
+    """What the decision was computed against, per G-06.
+
+    ``bound`` is the field that matters and it is deliberately blunt:
+    false whenever no model, settings, or tool schemas were recorded,
+    which is every static run today. A reviewer reading a bundle needs to
+    know at a glance whether a behavioural claim is scoped to a resolved
+    model or to nothing at all, and an omitted block would leave them to
+    infer it.
+    """
+    import platform
+    import sys
+
+    from aiharness import __version__
+
+    evidence = payload.get("behavioral_evidence") or {}
+    env = evidence.get("environment") or {}
+    return {
+        "harness_version": __version__,
+        "python": sys.version.split()[0],
+        "platform": platform.system().lower(),
+        "model": env.get("model", ""),
+        "provider": env.get("provider", ""),
+        "settings": env.get("settings", {}),
+        "tool_schema_digest": env.get("tool_schema_digest", ""),
+        "collected_at": evidence.get("collected_at", ""),
+        "samples": evidence.get("samples"),
+        "bound": bool(env.get("model") or env.get("tool_schema_digest")),
+    }
 
 
 def _path_of(payload: dict, side: str) -> str:

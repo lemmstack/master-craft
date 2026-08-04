@@ -99,7 +99,13 @@ def _findings_for(dim: Dimension, findings: Sequence[dict]) -> List[dict]:
     rather than moved out of the dimension whose namespace it carries.
     """
     if dim.key == "security":
-        return [f for f in findings if security_relevant(f.get("rule_id", ""))]
+        # Both channels: its own `safety.*` rules plus the containment
+        # findings that live under another dimension's namespace.
+        return [
+            f for f in findings
+            if security_relevant(f.get("rule_id", ""))
+            or f.get("rule_id", "").split(".", 1)[0] in dim.rule_prefixes
+        ]
     owned = []
     for finding in findings:
         # A pre-routed entry (a critical failure) states its dimension
@@ -135,6 +141,15 @@ def _decide(dim: Dimension, owned: Sequence[dict]) -> tuple[str, str]:
     # containment finding when silence alone leaves it `inconclusive`.
     # Only a blocking finding, handled above, is strong enough to move it.
     if dim.silence_means != CAT_PASS:
+        # Still inconclusive, but say what was seen. Reporting only the
+        # limitation hid the warnings entirely, so a resource with four
+        # heuristic safety hits read identically to one with none.
+        if owned:
+            ids = sorted({f.get("rule_id", "?") for f in owned})
+            return dim.silence_means, (
+                f"{len(owned)} heuristic signal(s): {', '.join(ids[:3])} "
+                f"— {dim.limitation}"
+            )
         return dim.silence_means, dim.limitation
     if owned:
         return CAT_PASS, f"{len(owned)} advisory finding(s), no errors"
@@ -401,15 +416,24 @@ def render_text(summary: dict, width: int = 78) -> str:
             f"  {entry['title'][:25]:<26}{decision:<14}{evidence:<15}{score:>12}"
         )
 
-    # Why each failing row failed. The table has room for a decision and
-    # a number, not a reason, and a reader who can see `FAIL` but not
-    # what caused it has to go and run something else — which for a
-    # blocking critical failure meant the cause appeared on no surface
-    # this module renders.
-    failing = [e for e in summary["categories"] if e["decision"] == CAT_FAIL]
-    if failing:
+    # Why each row that did not pass came out that way. The table has
+    # room for a decision and a number, not a reason, and a reader who
+    # can see `FAIL` but not what caused it has to go and run something
+    # else — which for a blocking critical failure meant the cause
+    # appeared on no surface this module renders.
+    #
+    # Inconclusive rows carrying findings are included for the same
+    # reason. `security` stays inconclusive under heuristic signals by
+    # design, so without this a resource with four safety hits rendered
+    # identically to one with none: same word, same blank score column.
+    notable = [
+        e for e in summary["categories"]
+        if e["decision"] == CAT_FAIL
+        or (e["decision"] == CAT_INCONCLUSIVE and e["findings"])
+    ]
+    if notable:
         lines.append("")
-        for entry in failing:
+        for entry in notable:
             lines.extend(_wrap(f"{entry['title']}: {entry['detail']}", width))
 
     lines.append("")

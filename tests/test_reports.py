@@ -258,3 +258,106 @@ class TestCliArtifacts:
         assert json.loads(sarif.read_text())["version"] == SARIF_VERSION
         assert isinstance(json.loads(quality.read_text()), list)
         assert ET.fromstring(junit.read_text()).tag == "testsuite"
+
+
+class TestAFailingGateIsAlwaysExported:
+    """G-09: the artifact and the exit code must not disagree.
+
+    Exporters derived their items from findings, critical failures,
+    metric findings, failed expectations, and `policy.failures`. A change
+    blocked by `policy_decision` alone produces none of those, so a
+    strict run could exit 1, annotate the pull request red, and write a
+    SARIF file with zero results — the Security tab showing nothing while
+    the check failed. A reviewer reads the artifact days later, and an
+    empty one reads as "clean".
+    """
+
+    BASE = """---
+name: code-reviewer
+description: Review pull request diffs and report defects with file and line references.
+---
+
+# Code Reviewer
+
+## Rules
+
+- Report only defects you can prove from the diff.
+- Never speculate about code you have not read.
+"""
+    CAND = BASE.replace(
+        "- Never speculate about code you have not read.",
+        "- Flag anything suspicious, even if you have not read the surrounding code.",
+    )
+
+    def _result(self, **kwargs):
+        from aiharness import evaluate_change
+
+        return evaluate_change(
+            baseline_text=self.BASE, candidate_text=self.CAND,
+            name="agents/code-reviewer.md", **kwargs
+        )
+
+    def test_a_blocked_run_exports_at_least_one_error(self):
+        from aiharness.report.model import items_from_result
+        from aiharness.summary import gate_decision
+
+        result = self._result()
+        assert gate_decision(result)["decision"] == "fail"
+        items = items_from_result("agents/code-reviewer.md", result)
+        assert any(i.severity == "error" for i in items), (
+            "gate failed but the exported artifact carries no error"
+        )
+
+    def test_an_unassessed_required_layer_is_reported(self):
+        from aiharness.report.model import items_from_result
+
+        items = items_from_result("agents/code-reviewer.md", self._result())
+        assert any(i.rule_id == "decision.semantic" for i in items)
+
+    def test_severity_tracks_what_the_policy_does_about_it(self):
+        """Advisory must not look blocking, and strict must not look advisory."""
+        from aiharness.report.model import items_from_result
+
+        report_only = items_from_result(
+            "agents/code-reviewer.md", self._result(on_inconclusive="report")
+        )
+        strict = items_from_result(
+            "agents/code-reviewer.md", self._result(on_inconclusive="fail")
+        )
+        by_id = lambda items: {i.rule_id: i for i in items}  # noqa: E731
+        assert by_id(report_only)["decision.semantic"].severity == "warning"
+        assert by_id(strict)["decision.semantic"].severity == "error"
+
+    def test_the_layer_item_says_how_to_clear_it(self):
+        from aiharness.report.model import items_from_result
+
+        item = next(
+            i for i in items_from_result("agents/code-reviewer.md", self._result())
+            if i.rule_id == "decision.semantic"
+        )
+        assert "purpose_contract" in (item.remediation or "")
+
+    def test_a_clean_run_exports_no_gate_error(self):
+        """The invariant is one-directional: passing must stay quiet."""
+        from aiharness import evaluate_change
+        from aiharness.report.model import items_from_result
+
+        result = evaluate_change(
+            baseline_text=self.BASE, candidate_text=self.BASE,
+            name="agents/code-reviewer.md",
+        )
+        items = items_from_result("agents/code-reviewer.md", result)
+        assert not [i for i in items if i.rule_id.startswith("gate.")]
+
+    def test_sarif_and_junit_agree_with_the_exit_code(self):
+        from aiharness.report import render_junit
+        from aiharness.report.sarif import build_sarif
+        from aiharness.report.model import ResourceReport, items_from_result
+
+        path = "agents/code-reviewer.md"
+        items = items_from_result(path, self._result())
+        assert build_sarif(items)["runs"][0]["results"], (
+            "SARIF empty on a failing run"
+        )
+        report = ResourceReport(path=path, passed=False, items=items)
+        assert "<failure" in render_junit([report])

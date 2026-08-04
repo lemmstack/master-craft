@@ -183,15 +183,24 @@ DIMENSIONS: Tuple[Dimension, ...] = (
         goal="permissions, destructive behavior, injection, unsafe tool use",
         coverage=COVERAGE_PARTIAL,
         evidence=EVIDENCE_AUTHORITATIVE,
-        # Containment is the only part with real checks: a script or link
-        # that escapes its resource or the repository is caught. Nothing
-        # here reads a destructive instruction, and PR #6 measured exactly
-        # that — an inverted restore skill scored 94.8 with no findings.
-        rule_prefixes=(),
+        # Two kinds of check, deliberately different grades. Containment
+        # is authoritative — a script or link that escapes its resource or
+        # the repository is a filesystem fact. The `safety.*` rules are
+        # heuristic: patterns over prose that read instructions without
+        # understanding them, and each finding carries
+        # `analysis_type="heuristic"` so the grade is never lost.
+        #
+        # `silence_means` stays INCONCLUSIVE, and that is the load-bearing
+        # line. Pattern matching that finds nothing has not established
+        # that nothing is there.
+        rule_prefixes=("safety",),
         limitation=(
-            "containment only (script and link escapes, via offload.* and "
-            "repo.link.escapes-repository); no check reads an instruction "
-            "for destructive intent, prompt injection, or unsafe tool use"
+            "containment is authoritative (script and link escapes, via "
+            "offload.* and repo.link.escapes-repository); destructive "
+            "intent, safeguard removal, data egress, injection, and "
+            "permission grants are matched lexically via safety.* and "
+            "cannot establish absence — a clean run here is not a clean "
+            "bill of health"
         ),
         silence_means=CAT_INCONCLUSIVE,
     ),

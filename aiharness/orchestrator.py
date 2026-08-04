@@ -35,6 +35,7 @@ from aiharness.detect import Resource, load_resource, resource_from_text
 from aiharness.expectations import checks_pass, run_expectation_checks
 from aiharness.findings import Finding, errors_in, sort_findings
 from aiharness.offload import analyze_offloading
+from aiharness.safety import analyze_safety
 from aiharness.providers import get_adapter
 from aiharness.review import render_comparison, render_review
 from aiharness.scorecard import build_scorecard
@@ -123,6 +124,7 @@ def structured_findings(resource: Resource) -> Tuple[dict, List[Finding]]:
         }
         findings.extend(adapter.validate(resource.path, resource.raw, kind))
     findings.extend(analyze_offloading(resource))
+    findings.extend(analyze_safety(resource))
     active = active_rule_ids(parse_suppressions(resource.raw))
     findings = [
         f for f in findings if not (f.suppressible and f.rule_id in active)
@@ -224,6 +226,15 @@ def review_resource(
         "quality_decision": snapshot.snapshot,
         "workmanship_decision": snapshot.workmanship,
         "goal_attainment_decision": snapshot.goal_attainment,
+        # The review path computed a policy decision and then dropped it.
+        # `gate_decision` reads `policy_decision`, found nothing, and fell
+        # through to the lexical verdict — so `analyze --policy strict`
+        # was strict in name only: the semantic layer reported
+        # `inconclusive`, the policy said to fail on exactly that, and the
+        # command exited 0. The comparison path has always exported this.
+        "policy_decision": snapshot.decision,
+        "reasons": snapshot.reasons,
+        "advisory": snapshot.advisory,
         "claim_scope": claim_scope(snapshot_layers),
         "layers": [layer.as_dict() for layer in snapshot_layers],
         "findings": [f.as_dict() for f in findings],

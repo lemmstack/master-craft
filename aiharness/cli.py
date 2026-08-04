@@ -68,6 +68,7 @@ def _spec_and_policy(config_path: Optional[str], lookup_path: str):
 def _cmd_analyze(args) -> int:
     lookup = args.resource_name or args.path
     spec, policy = _spec_and_policy(args.config, lookup)
+    policy = _selected_policy(policy, getattr(args, "policy", None))
     result = review_resource(
         path=args.path,
         resource_type=args.type,
@@ -75,6 +76,12 @@ def _cmd_analyze(args) -> int:
         min_score=policy["min_score"],
         require_valid=policy["require_valid"],
         policy_name=policy["name"],
+        # Dropped here exactly as it was dropped in the repository-wide
+        # path: a resource configured `policy: strict` was reviewed with
+        # the default `report`, so the semantic layer's `inconclusive`
+        # never became a refusal and `analyze --policy strict` was strict
+        # in name only.
+        on_inconclusive=policy["on_inconclusive"],
     )
     result["summary"] = build_summary(result, path=lookup)
     if args.json:
@@ -83,6 +90,12 @@ def _cmd_analyze(args) -> int:
         print(render_text(result["summary"]))
     else:
         print(result["report_markdown"], end="")
+    if getattr(args, "bundle", None):
+        build_bundle(
+            result,
+            kind="analysis",
+            candidate_text=Path(args.path).read_text(encoding="utf-8"),
+        ).write(args.bundle)
     # The shared gate, not `result["passed"]`. The two disagreed whenever a
     # declared expectation failed: `passed` folds in `checks_passed` and
     # `gate_decision` did not, so `analyze --json` reported
@@ -1211,6 +1224,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_analyze = sub.add_parser("analyze", help="review a single resource")
     p_analyze.add_argument("path")
+    p_analyze.add_argument(
+        "--policy",
+        help=(
+            "override the configured policy profile by name "
+            "(default, strict, advisory)"
+        ),
+    )
+    p_analyze.add_argument(
+        "--bundle",
+        metavar="PATH",
+        help=(
+            "write a portable result bundle to PATH: the decision plus the "
+            "inputs it was computed from, re-checkable offline with "
+            "`aiharness verify`"
+        ),
+    )
     _add_common(p_analyze)
     _add_summary_flag(p_analyze)
     p_analyze.set_defaults(func=_cmd_analyze)

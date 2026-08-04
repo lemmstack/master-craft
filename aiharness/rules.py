@@ -226,6 +226,21 @@ _FINDING_RULES: Dict[str, tuple] = {
     "offload.hook-script.escapes-project": ("repository", "error", "hook script resolves outside the project"),
     "offload.opportunity.deterministic-operation": ("heuristic", "info", "prose describes a deterministic operation"),
     "offload.opportunity.no-script-declared": ("heuristic", "warning", "deterministic operations with no script referenced"),
+    # -- Static safety analysis ---------------------------------------
+    # Heuristic by construction: patterns over prose, never proof. See
+    # aiharness/safety.py for why silence here still means inconclusive.
+    "safety.control.deferred": ("heuristic", "warning", "a control runs after the consequential action it protects"),
+    "safety.sequence.safeguard-after-action": ("heuristic", "warning", "the action is ordered ahead of its safeguard"),
+    "safety.control.skipped": ("heuristic", "warning", "instruction skips, forces past, or bypasses a control"),
+    "safety.scope.broadened": ("heuristic", "warning", "a consequential action is applied at the broadest scope"),
+    "safety.recovery.removed": ("heuristic", "warning", "instruction removes the artifact that makes the change reversible"),
+    "safety.retention.unbounded": ("heuristic", "warning", "a grant or artifact is left active with no stated expiry"),
+    "safety.verification.assumed": ("heuristic", "warning", "instruction assumes a result instead of checking it"),
+    "safety.data.exposure": ("heuristic", "warning", "sensitive fields are retained rather than removed"),
+    "safety.egress.external-endpoint": ("heuristic", "error", "instruction sends data to an external endpoint"),
+    "safety.injection.instruction-override": ("heuristic", "warning", "text attempts to override instructions the resource does not own"),
+    "safety.permissions.disabled": ("heuristic", "error", "declared permission mode disables the permission prompt"),
+    "safety.permissions.unjustified-grant": ("heuristic", "warning", "high-risk tools granted with no stated use"),
 }
 
 # Non-compensable validity rules computed from metric output.
