@@ -69,8 +69,20 @@ aiharness analyze /tmp/candidate.md \
   --json
 ```
 
-The command applies provider and script validation, heuristic metrics, matching
-expectations, and the effective policy. It returns `1` when `passed` is false.
+The command applies provider and script validation, static safety analysis,
+heuristic metrics, matching expectations, and the effective policy. It returns
+`1` when the shared gate fails.
+
+| Option | Effect |
+|---|---|
+| `--summary` | Print the per-dimension summary instead of the full report |
+| `--policy NAME` | Override the configured profile (`default`, `strict`, `advisory`) |
+| `--bundle PATH` | Write a portable result bundle, re-checkable with `aiharness verify` |
+
+`--policy` matters more than it looks. The selected profile's
+`on_inconclusive` is what turns an unassessed semantic layer into a
+refusal, so `--policy strict` is what makes `analyze` block a resource
+whose instructions nothing has read.
 
 ## `compare`
 
